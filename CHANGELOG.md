@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-15
+
+Run `php artisan migrate` after upgrading: `sheet_uploads` gets four columns. Imports behave as before until they ask for
+a check.
+
+### Added
+
+- `onBadRow()`: check the whole file before anything is saved, then load it only if every row is good (`OnBadRow::Refuse`),
+  or leave out the bad rows (`OnBadRow::Skip`), up to `badRowLimit()` percent.
+- A list of the bad rows with sheet, row, column, value and problem: `$upload->downloadProblems()`. It is deleted after
+  `keep_problems` days by the new daily command `sheetload:clean`.
+- `checkRows()`: check a block of rows with one query instead of one for each row.
+- `requiredHeadings()`: a sheet without one of these columns is refused by name.
+- `rows_checked`, `rows_bad`, `problems` and `checked_at` on an upload, and the status `checking`.
+
 ## [0.2.0] - 2026-12-15
 
 ### Changed

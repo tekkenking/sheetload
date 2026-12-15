@@ -41,6 +41,39 @@ abstract class SheetImport
         return OnDuplicate::Skip;
     }
 
+    /**
+     * What to do about rows with problems. Refuse and Skip check the whole file before anything is saved, so map() runs
+     * twice for each row: it must not save anything itself. Only a SheetloadException or a validation error makes a
+     * row bad; any other exception stops the file.
+     */
+    public function onBadRow(): OnBadRow
+    {
+        return OnBadRow::Stop;
+    }
+
+    /** With OnBadRow::Skip: the percentage of bad rows above which nothing is loaded, e.g. 5. Null: no limit. */
+    public function badRowLimit(): ?float
+    {
+        return null;
+    }
+
+    /** Headings every sheet must have, as in the sheet ("Customer Code") or in $row ("customer_code"). @return list<string> */
+    public function requiredHeadings(): array
+    {
+        return [];
+    }
+
+    /**
+     * Checks a block of mapped rows at once, so that a question to the database takes one query and not one for each row.
+     *
+     * @param  non-empty-array<int, array<string, mixed>>  $rows  row number in the sheet => values
+     * @return array<int, string|array<string, string>> only the bad rows: row number => problem, or column => problem
+     */
+    public function checkRows(array $rows): array
+    {
+        return [];
+    }
+
     /** Laravel validation rules for what map() returns. @return array<string, mixed> */
     public function rules(): array
     {

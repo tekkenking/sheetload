@@ -17,15 +17,15 @@ class RunCommand extends Command
         }
 
         $ran = (new OneRun((new SheetUpload())->getConnection()))->attempt(function () use ($loader) {
-            // a file still marked "loading" was cut short: nobody else can be at it
-            while ($upload = SheetUpload::whereIn('status', [SheetUpload::LOADING, SheetUpload::WAITING])->orderBy('id')->first()) {
+            // a file still marked "checking" or "loading" was cut short: nobody else can be at it
+            while ($upload = SheetUpload::whereIn('status', [SheetUpload::CHECKING, SheetUpload::LOADING, SheetUpload::WAITING])->orderBy('id')->first()) {
                 $this->line('loading '.$upload->name);
                 $loader->load($upload);
                 $upload->refresh();
-                $this->line($upload->name.': '.$upload->status.', '.$upload->rows_added.' added, '.$upload->rows_repeated.' repeated'
+                $this->line($upload->name.': '.$upload->status.', '.$upload->rows_added.' added, '.$upload->rows_repeated.' repeated'.($upload->rows_bad ? ', '.$upload->rows_bad.' bad' : '')
                     .($upload->failure ? ' ('.$upload->failure.')' : ''));
 
-                if ($upload->status === SheetUpload::LOADING) {
+                if (in_array($upload->status, [SheetUpload::CHECKING, SheetUpload::LOADING], true)) {
                     break;      // another run took it over
                 }
             }

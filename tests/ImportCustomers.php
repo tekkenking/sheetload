@@ -3,6 +3,7 @@
 namespace Tekkenking\Sheetload\Tests;
 
 use Tekkenking\Sheetload\ExcelDate;
+use Tekkenking\Sheetload\OnBadRow;
 use Tekkenking\Sheetload\OnDuplicate;
 use Tekkenking\Sheetload\SheetImport;
 
@@ -13,6 +14,11 @@ class ImportCustomers extends SheetImport
     /** @var callable|null */
     public static $onRow = null;
     public static bool $ignores = false;
+    public static OnBadRow $onBad = OnBadRow::Stop;
+    public static ?float $limit = null;
+    public static array $required = [];
+    /** @var callable|null */
+    public static $check = null;
     /** @var list<string> what was asked for in map(), rules() and save(), and the sheet it was asked on */
     public static array $seen = [];
 
@@ -31,16 +37,29 @@ class ImportCustomers extends SheetImport
         return self::$duplicate;
     }
 
+    public function onBadRow(): OnBadRow
+    {
+        return self::$onBad;
+    }
+
+    public function badRowLimit(): ?float
+    {
+        return self::$limit;
+    }
+
+    public function requiredHeadings(): array
+    {
+        return self::$required;
+    }
+
+    public function checkRows(array $rows): array
+    {
+        return self::$check ? (self::$check)($rows) : [];
+    }
+
     public function ignoresColumnsWithoutHeading(): bool
     {
         return self::$ignores;
-    }
-
-    public function save(array $rows): array
-    {
-        self::$seen[] = 'save '.$this->sheetName.' '.implode(',', array_keys($rows));
-
-        return parent::save($rows);
     }
 
     public function failed(): void

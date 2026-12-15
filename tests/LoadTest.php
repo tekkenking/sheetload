@@ -23,16 +23,6 @@ use ZipArchive;
 
 class LoadTest extends TestCase
 {
-    protected function setUp(): void
-    {
-        parent::setUp();
-        ImportCustomers::$duplicate = OnDuplicate::Skip;
-        ImportCustomers::$unique = ['code'];
-        ImportCustomers::$onRow = null;
-        ImportCustomers::$ignores = false;
-        ImportCustomers::$seen = [];
-    }
-
     public function test_a_file_is_queued_then_loaded_in_blocks(): void
     {
         config(['sheetload.block' => 100]);
@@ -392,8 +382,6 @@ class LoadTest extends TestCase
         $this->assertSame('* * * * *', reset($events)->expression);
     }
 
-    private const HEADINGS = ['Customer Code', 'Name', 'Balance', 'Joined'];
-
     /** @return array<string, array{string, list<array>, string}> */
     public static function valuesWithoutHeading(): array
     {
@@ -465,7 +453,7 @@ class LoadTest extends TestCase
 
     public function test_an_import_knows_the_sheet_a_row_is_on(): void
     {
-        Sheetload::queue($this->workbook(['One' => [self::HEADINGS, ['A', 'x'], ['B', 'x']], '2026' => [self::HEADINGS, ['C', 'x'], ['D', 'x']]]), ImportCustomers::class);
+        Sheetload::queue($this->workbook(['One' => [self::HEADINGS, ['A', 'x'], ['B', 'x']], '2026' => [self::HEADINGS, ['C', 'x'], ['D', 'x']]]), ImportWithOwnSave::class);
         $this->run1();
         $this->assertSame('done', $this->upload()->status);
         $this->assertSame([
@@ -474,7 +462,7 @@ class LoadTest extends TestCase
         ], ImportCustomers::$seen);
 
         ImportCustomers::$seen = [];
-        Sheetload::queue($this->csv([self::HEADINGS, ['E', 'x']]), ImportCustomers::class);
+        Sheetload::queue($this->csv([self::HEADINGS, ['E', 'x']]), ImportWithOwnSave::class);
         $this->run1();
         $this->assertSame(['map  E', 'rules ', 'save  2'], ImportCustomers::$seen);
     }
@@ -483,7 +471,7 @@ class LoadTest extends TestCase
     {
         config(['sheetload.block' => 1]);
         $sheet = fn (string ...$codes) => [self::HEADINGS, ...array_map(fn (string $code) => [$code, 'x'], $codes)];
-        Sheetload::queue($this->workbook(['One' => $sheet('A', 'B'), 'Two' => $sheet('C', 'D'), 'Three' => $sheet('E')]), ImportCustomers::class);
+        Sheetload::queue($this->workbook(['One' => $sheet('A', 'B'), 'Two' => $sheet('C', 'D'), 'Three' => $sheet('E')]), ImportWithOwnSave::class);
 
         ImportCustomers::$onRow = fn (array $row) => $row['customer_code'] === 'D' ? throw new Error('power cut') : null;
         $this->run1();
