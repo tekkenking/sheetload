@@ -188,7 +188,6 @@ After changing settings on a server: `php artisan optimize`.
 - Dates are numbers in Excel files. Always read them with `ExcelDate::parse()`. Workbooks using the old 1904 date system are not adjusted.
 - On MySQL, `Update` also applies when a row matches another unique index of the table.
 - PHP's upload limits still apply: `upload_max_filesize`, `post_max_size`, and the web server's own limit.
-- PostgreSQL is written for but has not been tested yet.
 
 ## Tests
 

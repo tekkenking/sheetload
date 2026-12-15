@@ -19,3 +19,4 @@ First release.
 - No duplicates: a file is taken once, and records are skipped or updated by a unique index.
 - Loading continues at the next row after a crash or a failure, with `retry()`.
 - One run at a time, through a database lock that goes when the process does.
+- Tested on MySQL, MariaDB, PostgreSQL and SQLite, with Laravel 12 and 13.
