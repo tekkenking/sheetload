@@ -12,7 +12,7 @@ use ZipArchive;
  * The rows of an .xlsx file, one at a time, straight from the compressed file: one row in memory, whatever the size.
  *
  * Values are as stored: text, number, true or false, or null. Number formats are not applied, so a date is a number
- * (see ExcelDate). A formula gives the result saved in the file.
+ * (see ExcelDate). A formula gives the result saved in the file, or MissingResult::Formula when there is none.
  */
 class XlsxReader implements Reader
 {
@@ -108,6 +108,11 @@ class XlsxReader implements Reader
         }
 
         $stored = $this->child($cell, 'v')?->textContent;
+
+        // only a text can be empty and still be a result: Excel writes t="str" with an empty <v>
+        if (($stored === null || ($stored === '' && $type !== 'str')) && $this->child($cell, 'f')) {
+            return MissingResult::Formula;
+        }
 
         if ($type === 's') {
             return (string) $stored === '' ? '' : $this->sharedText((int) $stored);

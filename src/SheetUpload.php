@@ -44,9 +44,16 @@ class SheetUpload extends Model
         return config('sheetload.connection') ?? parent::getConnectionName();
     }
 
-    /** Puts a failed file back in line. It is checked again if its import asks for that, and goes on after the last row that was saved. */
+    /** Puts a failed file back in line. It is checked again if its import asks for that, and goes on after the last row that was saved. @throws SheetloadException when the file is gone */
     public function retry(): bool
     {
+        if (! $this->newQuery()->whereKey($this->getKey())->where('status', self::FAILED)->exists()) {
+            return false;
+        }
+        if (! $this->fileExists()) {
+            throw new SheetloadException('The file is no longer kept on the server. Send it again.');
+        }
+
         return $this->newQuery()->whereKey($this->getKey())->where('status', self::FAILED)->update([
             'status' => self::WAITING, 'attempts' => 0, 'failed_row' => null, 'failure' => null, 'checked_at' => null,
         ]) === 1 && $this->refresh();
@@ -68,7 +75,7 @@ class SheetUpload extends Model
     {
         if ($this->problems !== null) {
             Storage::disk($this->disk)->delete($this->problems);
-            $this->update(['problems' => null]);
+            static::withoutTimestamps(fn () => $this->update(['problems' => null]));      // the days until its file is deleted go on
         }
     }
 

@@ -142,7 +142,7 @@ $upload->failure;       // null, or why it stopped
 
 ## Validation Rules
 
-Five kinds of check. Use any of them together.
+Use any of these together.
 
 | To check | Use |
 | --- | --- |
@@ -150,7 +150,8 @@ Five kinds of check. Use any of them together.
 | [That a column is there](#check-that-a-column-is-there) | `requiredHeadings()` |
 | [Against the database](#check-against-the-database) | `checkRows()` |
 | [Anything else](#check-anything-else) | throw a `SheetloadException` in `map()` |
-| [Values without a heading](#values-without-a-heading) | always on |
+| [Two rows that disagree](#check-for-rows-that-disagree) | `refusesConflictingRows()` |
+| [Values that would be lost](#values-that-would-be-lost) | always on |
 
 What happens to a bad row is up to you: see [Bad Rows](#bad-rows).
 
@@ -229,6 +230,9 @@ public function checkRows(array $rows): array
 }
 ```
 
+To refuse records that are already in the table, remember the ones you have met in the file as well, in a property of the
+import. Otherwise a record that is twice in the file is only found while loading, with a part of it saved.
+
 ### Check anything else
 
 Throw a `SheetloadException` in `map()`. Its message is what the person sees.
@@ -244,18 +248,47 @@ public function map(array $row): ?array
 }
 ```
 
-Any other exception, such as a lost connection, is not the row's fault: it stops the file and goes to your log.
+Any other exception, and any database error, is not the row's fault: it stops the file and goes to your log. The person
+sees the database's short message, never the SQL or its values.
 
-### Values without a heading
+### Check for rows that disagree
 
-A value in a column without a heading would be lost, so it counts as a problem:
-
-> Column F holds a value but has no heading.
-
-Blank columns are fine. If your sheets have notes beside the table, turn the check off:
+Two rows with the same reference but different amounts: which one is right? By default one is kept and the other counted
+as repeated. To make both bad instead:
 
 ```php
+public function refusesConflictingRows(): bool
+{
+    return true;   // needs uniqueBy(), and OnBadRow::Refuse or Skip
+}
+```
+
+> Row 847 has the same reference but other values.
+
+Rows that are the same in everything `map()` returns are still only repeated. Keys are compared letter by letter: if your
+database takes `pay-1` and `PAY-1` for the same, use `strtoupper()` in `map()`.
+
+### Values that would be lost
+
+These are always checked:
+
+| Message | What it does | To allow it |
+| --- | --- | --- |
+| Column F holds a value but has no heading. | Makes the row bad | `ignoresColumnsWithoutHeading()` |
+| Columns C and E have the same heading, "Amount". | Refuses the file | `allowsRepeatedHeadings()` |
+| Cell C3 holds a formula without a saved result. | Makes the row bad | Open the file in Excel and save it |
+
+Blank columns are fine. To allow one:
+
+```php
+// there are notes beside the table
 public function ignoresColumnsWithoutHeading(): bool
+{
+    return true;
+}
+
+// the second "Amount" arrives as $row['amount_2']
+public function allowsRepeatedHeadings(): bool
 {
     return true;
 }
@@ -328,6 +361,8 @@ It holds people's data, so it stays on the upload's disk and is deleted after 30
 - `map()` runs twice for each row: it must not save anything itself.
 - It takes longer, because the file is read twice: 30 seconds instead of 18 for 200,000 rows.
 - A file with more than 50,000 problems is not loaded.
+- A file that is tried again after a part of it was saved is checked again too. The rows saved before are not counted as
+  bad, even if a rule now finds them in the table. Rows left out before stay on the list.
 
 ---
 
@@ -391,7 +426,6 @@ A heading becomes a key in small letters with underscores:
 | --- | --- |
 | `Member Number` | `$row['member_number']` |
 | `AMOUNT (NGN)` | `$row['amount_ngn']` |
-| A second `Amount` | `$row['amount_2']` |
 
 ```php
 public function headingRow(): int
@@ -409,6 +443,17 @@ Excel stores a date as a number, a `.csv` as text. `ExcelDate` reads both. Name 
 ```
 
 > "31/02/2026" is not a date (d/m/Y or Y-m-d).
+
+Only dates from 1910 to 2100 are taken. Otherwise a year typed as a number, `2025`, would be read as 17 July 1905, and
+`09/12/25` as the year 25.
+
+> "2025" is not a date between 1910-01-01 and 2100-12-31.
+
+For another range, give the first and the last day:
+
+```php
+'paid_on' => ExcelDate::parseBetween('2020-01-01', '2025-12-31', $row['paid_on'], 'd/m/Y'),
+```
 
 ### Passing a row over
 
@@ -519,6 +564,13 @@ SheetUpload::where('import', ImportPayments::class)->latest()->paginate();
 $upload->retry();   // puts a failed file back in line; rows already saved are not loaded again
 ```
 
+Failed files are kept for this. To have them deleted after some days, set `keep_failed`. `retry()` then throws a
+`SheetloadException`:
+
+> The file is no longer kept on the server. Send it again.
+
+When the same file is sent again, it goes on as the same upload, where it was.
+
 ---
 
 ## File Types
@@ -530,6 +582,7 @@ $upload->retry();   // puts a failed file back in line; rows already saved are n
 | Largest tried | 200,000 rows, 54 MB | 1,500,000 rows, 24 MB (reading only) | 65,535 rows, 158 MB |
 | Numbers | Numbers | Text | Numbers |
 | Codes like `00123` | Kept, if the cell is text | Kept | Kept, if the cell is text |
+| Formula never worked out | Makes the row bad | | Read as `0`: the format cannot say it has no result |
 
 The content decides the type, not the name. A web page saved as `.xls` is refused.
 
@@ -546,7 +599,9 @@ Only `model()` and `map()` are required.
 | `rules()` | `[]` | [Check a value](#check-a-value) |
 | `requiredHeadings()` | `[]` | [Check that a column is there](#check-that-a-column-is-there) |
 | `checkRows($rows)` | `[]` | [Check against the database](#check-against-the-database) |
-| `ignoresColumnsWithoutHeading()` | `false` | [Allow values without a heading](#values-without-a-heading) |
+| `refusesConflictingRows()` | `false` | [Two rows that disagree](#check-for-rows-that-disagree) |
+| `ignoresColumnsWithoutHeading()` | `false` | [Allow values without a heading](#values-that-would-be-lost) |
+| `allowsRepeatedHeadings()` | `false` | [Allow two columns with one heading](#values-that-would-be-lost) |
 | `onBadRow()` | `OnBadRow::Stop` | [Stop, refuse or skip](#bad-rows) |
 | `badRowLimit()` | `null` | [Percentage of bad rows allowed](#load-the-good-rows) |
 | `uniqueBy()` | `[]` | [What makes a record the same](#the-same-record) |
@@ -573,6 +628,7 @@ php artisan vendor:publish --tag=sheetload-config
 | `block` | `1000` | Rows saved together |
 | `memory` | `512M` | PHP memory for one run |
 | `attempts` | `3` | Runs that may die on a file before it is marked failed |
+| `keep_failed` | `null` | Days the file of a failed upload is kept. `null`: for ever |
 | `keep_problems` | `30` | Days a list of bad rows is kept. `null`: for ever |
 | `problems_listed` | `50000` | Problems on one list |
 | `schedule` | `true` | `false` to schedule the two commands yourself |
@@ -581,7 +637,7 @@ php artisan vendor:publish --tag=sheetload-config
 | Command | Scheduled | |
 | --- | --- | --- |
 | `sheetload:run` | Every minute | Loads the files that wait, one after another |
-| `sheetload:clean` | Daily | Deletes old lists of bad rows |
+| `sheetload:clean` | Daily | Deletes old lists of bad rows, and old failed files if `keep_failed` is set |
 
 After changing settings on a server, run `php artisan optimize`.
 
@@ -594,6 +650,8 @@ After changing settings on a server, run `php artisan optimize`.
 | The file stays `waiting` | Check the cron line, or run `php artisan sheetload:run` |
 | `needs a unique index on (reference)` | Add `$table->unique('reference')` in a migration |
 | `Column F holds a value but has no heading` | Give the column a heading. In a `.csv`, look for an amount like `1,500` without quotation marks. |
+| `holds a formula without a saved result` | The file was made by a program, not by Excel. Open it in Excel, save it and send it again. |
+| `The file has no rows to load` | Nothing stands under the headings. Is it the right file, and is `headingRow()` right? |
 | `Loading was cut short 3 times` | Look for a server that restarts or runs out of memory, then `$upload->retry()` |
 | A large file is refused on upload | Raise `upload_max_filesize` and `post_max_size` in PHP, and your web server's limit |
 | A date is a number like `46000` | Read it with `ExcelDate::parse()`. Workbooks on the old 1904 date system are not supported. |

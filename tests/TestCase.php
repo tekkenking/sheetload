@@ -72,6 +72,10 @@ abstract class TestCase extends Testbench
         ImportCustomers::$onBad = OnBadRow::Stop;
         ImportCustomers::$limit = null;
         ImportCustomers::$required = [];
+        ImportCustomers::$repeatedHeadings = false;
+        ImportCustomers::$conflicts = false;
+        Customer::$onCode = null;
+        ImportCustomers::$rules = ['name' => 'required'];
         ImportCustomers::$check = null;
     }
 
@@ -118,7 +122,9 @@ abstract class TestCase extends Testbench
                 $xml .= '<row r="'.($r + 1).'">';
                 foreach (array_values($row) as $c => $value) {
                     $at = chr(65 + $c).($r + 1);
-                    if (is_string($value) && $shared) {
+                    if ($value instanceof Formula) {
+                        $xml .= '<c r="'.$at.'"'.$value->xml.'</c>';
+                    } elseif (is_string($value) && $shared) {
                         $xml .= '<c r="'.$at.'" t="s"><v>'.($texts[$value] ??= count($texts)).'</v></c>';
                     } elseif (is_string($value)) {
                         $xml .= '<c r="'.$at.'" t="inlineStr"><is><t>'.htmlspecialchars($value, ENT_XML1).'</t></is></c>';

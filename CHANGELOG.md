@@ -7,6 +7,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - not released yet
+
+Closes ways in which a value could be lost or misread without a word. **Files that used to load may now stop.** There is
+no new migration.
+
+### Changed
+
+- A formula without a saved result in an `.xlsx` file makes its row bad: "Cell C3 holds a formula without a saved
+  result." It was read as an empty cell. Files written by programs often hold such formulas.
+- A sheet with values in two columns of the same heading is refused, and both columns are named. The second one was
+  passed on as `amount_2`, which an import that reads `amount` never saw. This also applies when only the second one has
+  values. To go on as before, return `true` from `allowsRepeatedHeadings()`.
+- A file without any row under its headings is `failed`, not `done`. So is a workbook in which `wantsSheet()` wants none
+  of the sheets. An empty sheet beside a filled one is still fine.
+- `requiredHeadings()` is checked as soon as a sheet has headings, also when no rows follow.
+- `ExcelDate::parse()` only takes dates from 1910-01-01 to 2100-12-31, whether they are numbers or text. `2025` was read
+  as 17 July 1905 and the text `09/12/25` with `d/m/Y` as the year 25. A time without a date, such as `0.5`, is refused
+  too. For another range, use `ExcelDate::parseBetween()`.
+- After a part of a file was saved, `retry()` no longer counts the saved rows as bad when a rule now finds them in the
+  table. Rows left out before stay on the list, also if they would be good now, because they were not loaded.
+- `failure` and the list of problems never hold SQL, wherever the database error came from. They give the first line of
+  the database's message after "The database gave an error:". The log has all of it.
+- A `SheetloadException` with a database error behind it (its `previous`) stops the file and is logged, instead of making
+  the row bad.
+- `retry()` throws a `SheetloadException` when the file is no longer kept. It used to return `true`, and loading failed.
+- A failed upload whose file is no longer kept can be sent again: `Sheetload::queue()` puts the file back and returns the
+  same upload. It used to throw `AlreadyUploaded`.
+- `XlsxReader` gives `MissingResult::Formula` for a formula without a result. This matters only if you use it directly.
+
+### Added
+
+- `refusesConflictingRows()`: rows with the same `uniqueBy()` columns but other values are bad, each with the row number
+  of the other one.
+- `allowsRepeatedHeadings()` and `ExcelDate::parseBetween()`.
+- The setting `keep_failed`: days until the file of a failed upload is deleted. Off by default.
+
 ## [0.3.0] - 2026-12-15
 
 Run `php artisan migrate` after upgrading: `sheet_uploads` gets four columns. Imports behave as before until they ask for

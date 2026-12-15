@@ -11,6 +11,10 @@ return [
     'folder' => 'sheetload',
     'delete_when_done' => false,
 
+    // The file of a failed upload is kept, so that it can be tried again. It holds people's data too: set a number of
+    // days to have it deleted after that long without a change. Null keeps it.
+    'keep_failed' => null,
+
     // The list of bad rows holds people's data: after this many days it is deleted. Null keeps it. No more than
     // "problems_listed" problems are written to one list, and a file with more is not loaded.
     'keep_problems' => 30,

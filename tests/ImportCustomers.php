@@ -17,6 +17,9 @@ class ImportCustomers extends SheetImport
     public static OnBadRow $onBad = OnBadRow::Stop;
     public static ?float $limit = null;
     public static array $required = [];
+    public static bool $repeatedHeadings = false;
+    public static bool $conflicts = false;
+    public static array $rules = ['name' => 'required'];
     /** @var callable|null */
     public static $check = null;
     /** @var list<string> what was asked for in map(), rules() and save(), and the sheet it was asked on */
@@ -52,6 +55,16 @@ class ImportCustomers extends SheetImport
         return self::$required;
     }
 
+    public function allowsRepeatedHeadings(): bool
+    {
+        return self::$repeatedHeadings;
+    }
+
+    public function refusesConflictingRows(): bool
+    {
+        return self::$conflicts;
+    }
+
     public function checkRows(array $rows): array
     {
         return self::$check ? (self::$check)($rows) : [];
@@ -71,7 +84,7 @@ class ImportCustomers extends SheetImport
     {
         self::$seen[] = 'rules '.$this->sheetName;
 
-        return ['name' => 'required'];
+        return self::$rules;
     }
 
     public function map(array $row): ?array

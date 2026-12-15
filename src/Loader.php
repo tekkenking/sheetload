@@ -4,7 +4,6 @@ namespace Tekkenking\Sheetload;
 
 use Closure;
 use Generator;
-use Illuminate\Database\QueryException;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
@@ -33,6 +32,9 @@ class Loader
             (new BulkSave($import))->checkTable();
 
             [$path, $temporary] = $this->localFile($upload);
+            if ($import->refusesConflictingRows() && ($import->onBadRow() === OnBadRow::Stop || $import->uniqueBy() === [])) {
+                throw new LogicException($import::class.'::refusesConflictingRows() needs uniqueBy(), and onBadRow() to be OnBadRow::Refuse or OnBadRow::Skip.');
+            }
             $reader = FileType::from(pathinfo($upload->path, PATHINFO_EXTENSION))->reader($path, $import);
 
             if ($import->onBadRow() !== OnBadRow::Stop && $upload->checked_at === null) {
@@ -53,7 +55,7 @@ class Loader
                 report($e);
             }
             $sheet = (string) $import?->sheetName;
-            $this->fail($upload, $import, $e instanceof RowFailed ? $e->row : null, ($sheet === '' ? '' : 'Sheet "'.$sheet.'": ').$this->reason($e));
+            $this->fail($upload, $import, $e instanceof RowFailed ? $e->row : null, ($sheet === '' ? '' : 'Sheet "'.$sheet.'": ').Reason::of($e));
 
             return;
         } finally {
@@ -72,22 +74,54 @@ class Loader
     private function check(SheetImport $import, Reader $reader): void
     {
         $upload = $import->upload;
-        $upload->deleteProblems();
-        $upload->fill(['status' => SheetUpload::CHECKING, 'rows_checked' => 0, 'rows_bad' => 0])->save();
+        // when a part is saved, the old list says which rows of it were left out: it stays until the new one is there
+        $afresh = $upload->sheet === 0 && $upload->row === 0;
+        $check = new Check($import, $afresh ? [] : array_keys(iterator_to_array($reader->sheets())));
+        $list = $check->list;
+        if ($afresh) {
+            $upload->deleteProblems();
+        }
+        $upload->fill(['status' => SheetUpload::CHECKING, 'rows_checked' => 0] + ($afresh ? ['rows_bad' => 0] : []))->save();
 
-        $list = new ProblemList((int) config('sheetload.problems_listed'));
         $this->read(
             $import, $reader, 0, 0,
-            fn (array $block, int $sheet, int $last, int $read) => $this->checked($upload, ['rows_checked' => $upload->rows_checked + $read, 'rows_bad' => $list->rows]),
-            fn (string $sheet, RowFailed $row) => $list->add($sheet, $row),
+            function (array $block, int $sheet, int $last, int $read) use ($upload, $check, $afresh) {
+                foreach ($block as $number => $values) {
+                    if (! $check->isSettled($sheet, $number)) {
+                        $check->compare($values, $sheet, $number);
+                    }
+                }
+                $this->checked($upload, ['rows_checked' => $upload->rows_checked + $read] + ($afresh ? ['rows_bad' => $check->list->rows] : []));
+            },
+            $check,
         );
+        $check->finish();
 
+        $this->keepList($upload, $list);
         if ($list->rows > 0) {
-            $list->keep($upload->disk, $path = dirname($upload->path).'/'.pathinfo($upload->path, PATHINFO_FILENAME).'-problems.csv');
-            $this->checked($upload, ['problems' => $path]);
             $this->refuseIfTooBad($import, $list);
         }
         $this->checked($upload, ['status' => SheetUpload::LOADING, 'attempts' => 0, 'checked_at' => now()]);
+    }
+
+    /** The new list takes the place of the old one, which is only deleted afterwards. */
+    private function keepList(SheetUpload $upload, ProblemList $list): void
+    {
+        $name = dirname($upload->path).'/'.pathinfo($upload->path, PATHINFO_FILENAME).'-problems';
+        $names = [$name.'.csv', $name.'-2.csv'];
+        $path = $list->rows === 0 ? null : ($upload->problems === $names[0] ? $names[1] : $names[0]);
+
+        if ($path !== null) {
+            $list->keep($upload->disk, $path);
+        }
+        if ([$path, $list->rows] !== [$upload->problems, $upload->rows_bad]) {
+            $this->checked($upload, ['problems' => $path, 'rows_bad' => $list->rows]);
+        }
+        foreach (array_diff($names, [$path]) as $old) {
+            if (Storage::disk($upload->disk)->exists($old)) {
+                Storage::disk($upload->disk)->delete($old);
+            }
+        }
     }
 
     /** Should another run have started on the file again, it is that run's to check. */
@@ -121,83 +155,133 @@ class Loader
 
     /**
      * @param  Closure(array<int, array<string, mixed>>, int, int, int): void  $take  gets each block of good rows, the sheet, the last row and how many rows were read
-     * @param  (Closure(string, RowFailed): void)|null  $aside  gets each bad row with the name of its sheet; null: the first one stops the file
+     * @param  Check|null  $check  gets each bad row; null: the first one stops the file
      * @param  array<string, array<int, true>>  $leaveOut  sheet => the rows not to load
      */
-    private function read(SheetImport $import, Reader $reader, int $sheetReached, int $rowReached, Closure $take, ?Closure $aside = null, array $leaveOut = []): void
+    private function read(SheetImport $import, Reader $reader, int $sheetReached, int $rowReached, Closure $take, ?Check $check = null, array $leaveOut = []): void
     {
         $index = 0;
+        $names = [];
+        $wanted = $filled = $sheetReached > 0;
 
         foreach ($reader->sheets() as $name => $rows) {
             if ($index >= $sheetReached && ($name === '' || $import->wantsSheet($name))) {
                 $import->sheetName = $name;
-                $this->readSheet($import, $rows, $index, $index === $sheetReached ? $rowReached : 0, $take, $aside, $leaveOut[ProblemList::text($name)] ?? []);
+                if ($check) {
+                    $check->sheets[$index] = $name;
+                }
+                $wanted = true;
+                $filled = $this->readSheet($import, $rows, $index, $index === $sheetReached ? $rowReached : 0, $take, $check, $leaveOut[ProblemList::text($name)] ?? []) || $filled;
                 $import->sheetName = '';      // what goes wrong between two sheets is on neither
             }
+            $names[] = $name;
             $index++;
+        }
+
+        if (! $wanted) {
+            throw new SheetloadException('None of the sheets in this file is one to load: "'.Str::limit(implode('", "', $names), 500).'".');
+        }
+        if (! $filled) {
+            throw new SheetloadException('The file has no rows to load: there is nothing under its headings.');
         }
     }
 
     /**
      * @param  Generator<int, array<int, mixed>>  $rows
      * @param  array<int, true>  $leaveOut
+     * @return bool whether the sheet holds any row under its headings
      */
-    private function readSheet(SheetImport $import, Generator $rows, int $sheet, int $reached, Closure $take, ?Closure $aside, array $leaveOut): void
+    private function readSheet(SheetImport $import, Generator $rows, int $sheet, int $reached, Closure $take, ?Check $check, array $leaveOut): bool
     {
-        $headings = $titles = $missing = [];
+        $headings = $titles = $repeats = [];
         $block = $bad = [];
-        $keys = $aside && $import->uniqueBy() !== [] && $this->savesAsUsual($import) ? new BulkSave($import) : null;
+        $filled = false;
+        $keys = $check && $import->uniqueBy() !== [] && $this->savesAsUsual($import) ? new BulkSave($import) : null;
         $read = 0;
         $last = 0;
 
         foreach ($rows as $number => $cells) {
             if ($number === $import->headingRow()) {
-                $headings = $this->headings($titles = $cells);
-                $missing = array_filter($import->requiredHeadings(), fn (string $heading) => ! in_array(Str::slug($heading, '_'), $headings, true));
+                [$headings, $repeats] = $this->headings($import, $titles = $cells);
+                if (! $this->blank($cells)) {
+                    $this->checkHeadings($import, $headings);
+                }
             }
-            if ($number <= max($reached, $import->headingRow()) || $this->blank($cells)) {
+            if ($number <= $import->headingRow() || $this->blank($cells)) {
+                continue;
+            }
+            $filled = true;
+            if ($number <= $reached) {
                 continue;
             }
             if ($headings === []) {
                 throw new SheetloadException('Row '.$import->headingRow().' of the sheet holds no headings.');
             }
-            if ($missing !== []) {
-                throw new SheetloadException(count($missing) === 1 ? 'The column "'.reset($missing).'" is missing.' : 'These columns are missing: "'.implode('", "', $missing).'".');
+            foreach ($repeats as $column => $first) {
+                if (! $this->blank([$cells[$column] ?? null])) {
+                    throw new RowFailed($number, 'Columns '.$this->letters($first).' and '.$this->letters($column).' have the same heading, "'
+                        .Str::limit(Str::trim((string) $titles[$first]), 50).'". Give one of them another name, or clear the column that is not needed.');
+                }
             }
 
+            $values = null;
+            $saved = $check && $check->wasSaved($sheet, $number);
             try {
-                if (! isset($leaveOut[$number]) && ! $import->ignoresColumnsWithoutHeading()) {
-                    $this->checkColumns(array_diff_key($cells, $headings), $titles, $number);
-                }
+                if (! isset($leaveOut[$number])) {
+                    $this->checkCells($import, $cells, $headings, $titles, $number);
 
-                $row = [];
-                foreach ($headings as $column => $heading) {
-                    $row[$heading] = $cells[$column] ?? null;
-                }
+                    $row = [];
+                    foreach ($headings as $column => $heading) {
+                        $row[$heading] = $cells[$column] ?? null;
+                    }
 
-                $values = isset($leaveOut[$number]) ? null : $this->map($import, $row, $number);
+                    $values = $this->map($import, $row, $number);
+                }
                 if ($values !== null) {
+                    if ($saved) {
+                        $check->compare($values, $sheet, $number, saved: true);
+                    }
+                    $this->validate($import, $values, $number);
                     $keys?->checkKey($values, $number);
-                    $block[$number] = $values;
                 }
             } catch (RowFailed $e) {
                 // a lost connection or a mistake in the import says nothing about the row: leaving it out would lose it
-                if (! $aside || ! $this->isAboutTheFile($e)) {
+                if (! $check || ! $this->isAboutTheFile($e)) {
                     throw $e;
                 }
-                $bad[$number] = $e;
+                if (! $check->isSettled($sheet, $number)) {
+                    $bad[$number] = $e;
+                }
+                if (! $saved) {
+                    $values = null;
+                }
+            }
+            if ($values !== null) {
+                $block[$number] = $values;
             }
             $last = $number;
 
             if (++$read >= (int) config('sheetload.block')) {
-                $take($this->goodRows($import, $block, $bad, $aside), $sheet, $last, $read);
+                $take($this->goodRows($import, $block, $bad, $sheet, $check), $sheet, $last, $read);
                 $block = $bad = [];
                 $read = 0;
             }
         }
 
         if ($read > 0) {
-            $take($this->goodRows($import, $block, $bad, $aside), $sheet, $last, $read);
+            $take($this->goodRows($import, $block, $bad, $sheet, $check), $sheet, $last, $read);
+        }
+
+        return $filled;
+    }
+
+    /** @param  array<int, string>  $headings */
+    private function checkHeadings(SheetImport $import, array $headings): void
+    {
+        $missing = array_filter($import->requiredHeadings(), fn (string $heading) => ! in_array(Str::slug($heading, '_'), $headings, true));
+
+        if ($missing !== []) {
+            throw new SheetloadException(count($missing) === 1 ? 'The column "'.reset($missing).'" is missing.' : 'These columns are missing: "'.implode('", "', $missing).'".');
         }
     }
 
@@ -206,7 +290,7 @@ class Loader
      *
      * @param  array<int, RowFailed>  $bad
      */
-    private function goodRows(SheetImport $import, array $block, array $bad, ?Closure $aside): array
+    private function goodRows(SheetImport $import, array $block, array $bad, int $sheet, ?Check $check): array
     {
         $found = $block === [] ? [] : $import->checkRows($block);
         ksort($found);
@@ -214,6 +298,10 @@ class Loader
         foreach ($found as $number => $problems) {
             if (! isset($block[$number])) {
                 throw new LogicException($import::class.'::checkRows() speaks of row '.$number.', which it was not given. Its keys must be row numbers.');
+            }
+
+            if ($check?->isSettled($sheet, $number)) {
+                continue;
             }
 
             $all = [];
@@ -227,14 +315,14 @@ class Loader
             $bad[$number] = new RowFailed($number, $all[0]['problem'], null, $all);
             unset($block[$number]);
 
-            if (! $aside) {
+            if (! $check) {
                 throw $bad[$number];
             }
         }
 
         ksort($bad);
         foreach ($bad as $row) {
-            $aside($import->sheetName, $row);
+            $check->bad($sheet, $row);
         }
 
         return $block;
@@ -249,23 +337,33 @@ class Loader
     private function map(SheetImport $import, array $row, int $number): ?array
     {
         try {
-            $values = $import->map($row);
+            return $import->map($row);
+        } catch (Throwable $e) {
+            throw $this->rowFailed($number, $e);
+        }
+    }
 
-            if ($values !== null && ($rules = $import->rules()) !== []) {
+    private function validate(SheetImport $import, array $values, int $number): void
+    {
+        try {
+            if (($rules = $import->rules()) !== []) {
                 Validator::make($values, $rules)->validate();
             }
-
-            return $values;
         } catch (Throwable $e) {
-            $problems = [];
-            foreach ($e instanceof ValidationException ? $e->errors() : [] as $column => $messages) {
-                foreach ($messages as $problem) {
-                    $problems[] = ['column' => $column, 'value' => Arr::get($e->validator->getData(), $column), 'problem' => $problem];
-                }
-            }
-
-            throw new RowFailed($number, $e->getMessage(), $e, $problems);
+            throw $this->rowFailed($number, $e);
         }
+    }
+
+    private function rowFailed(int $number, Throwable $e): RowFailed
+    {
+        $problems = [];
+        foreach ($e instanceof ValidationException ? $e->errors() : [] as $column => $messages) {
+            foreach ($messages as $problem) {
+                $problems[] = ['column' => $column, 'value' => Arr::get($e->validator->getData(), $column), 'problem' => $problem];
+            }
+        }
+
+        return new RowFailed($number, Reason::of($e), $e, $problems);
     }
 
     /** The rows and the place reached are saved together or not at all. */
@@ -293,29 +391,38 @@ class Loader
         $upload->refresh();
     }
 
-    /** @return array<int, string> column => heading */
-    private function headings(array $cells): array
+    /** @return array{array<int, string>, array<int, int>} column => heading, and the columns that repeat a heading => the first with it */
+    private function headings(SheetImport $import, array $cells): array
     {
-        $headings = [];
-        foreach ($cells as $column => $value) {
-            $heading = Str::slug((string) $value, '_');
-            if ($heading === '') {
-                continue;
-            }
-            // two columns under one heading: price, price_2
-            for ($name = $heading, $n = 2; in_array($name, $headings, true); $n++) {
+        $this->checkFormulas($cells, $import->headingRow());
+
+        $found = array_filter(array_map(fn (mixed $value) => Str::slug((string) $value, '_'), $cells), fn (string $heading) => $heading !== '');
+        $allowed = $import->allowsRepeatedHeadings();
+        $headings = $repeats = [];
+
+        foreach ($found as $column => $heading) {
+            // two columns under one heading: price, price_2. When that is not allowed, the second is empty and must not
+            // take the name of a column that is called "Price 2"
+            for ($name = $heading, $n = 2; in_array($name, $headings, true) || (! $allowed && $name !== $heading && in_array($name, $found, true)); $n++) {
                 $name = $heading.'_'.$n;
             }
             $headings[$column] = $name;
+
+            if (! $allowed && ($first = array_search($heading, $found, true)) !== $column) {
+                $repeats[$column] = $first;
+            }
         }
 
-        return $headings;
+        return [$headings, $repeats];
     }
 
     /** A value the import would never be given, such as an amount, must not be lost without a word. */
-    private function checkColumns(array $cells, array $titles, int $number): void
+    private function checkCells(SheetImport $import, array $cells, array $headings, array $titles, int $number): void
     {
-        foreach ($cells as $column => $value) {
+        $ignored = $import->ignoresColumnsWithoutHeading();
+        $this->checkFormulas($ignored ? array_intersect_key($cells, $headings) : $cells, $number);
+
+        foreach ($ignored ? [] : array_diff_key($cells, $headings) as $column => $value) {
             if ($this->blank([$value])) {
                 continue;
             }
@@ -327,6 +434,19 @@ class Loader
                 : 'its heading "'.Str::limit((string) $title, 50).'" cannot be used. Give it a name in plain letters or numbers.');
 
             throw new RowFailed($number, $why, null, [['column' => $this->letters($column), 'value' => $value, 'problem' => $why]]);
+        }
+    }
+
+    private function checkFormulas(array $cells, int $number): void
+    {
+        $problems = [];
+        foreach (array_keys($cells, MissingResult::Formula, true) as $column) {
+            $problems[] = ['column' => $this->letters($column), 'value' => null, 'problem' => 'Cell '.$this->letters($column).$number
+                .' holds a formula without a saved result. Open the file in Excel, save it and send it again.'];
+        }
+
+        if ($problems !== []) {
+            throw new RowFailed($number, $problems[0]['problem'], null, $problems);
         }
     }
 
@@ -372,6 +492,9 @@ class Loader
     {
         $disk = Storage::disk($upload->disk);
 
+        if (! $upload->fileExists()) {
+            throw new SheetloadException('The uploaded file is no longer there.');
+        }
         if (config('filesystems.disks.'.$upload->disk.'.driver') === 'local') {
             return [$disk->path($upload->path), null];
         }
@@ -394,14 +517,11 @@ class Loader
     /** Something wrong in the file is for the person who sent it; anything else belongs in the log. */
     private function isAboutTheFile(Throwable $e): bool
     {
+        if (Reason::database($e)) {
+            return false;
+        }
         $cause = $e instanceof RowFailed ? $e->getPrevious() ?? $e : $e;
 
         return $cause instanceof SheetloadException || $cause instanceof ValidationException;
-    }
-
-    /** A database error carries the whole statement, with a thousand rows of other people's data in it. */
-    private function reason(Throwable $e): string
-    {
-        return $e instanceof QueryException ? 'The database refused a block of rows: '.$e->getPrevious()?->getMessage() : $e->getMessage();
     }
 }

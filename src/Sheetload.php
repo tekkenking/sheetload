@@ -35,7 +35,7 @@ class Sheetload
 
         $fingerprint = hash('sha256', $import.'|'.hash_file('sha256', $path).($again ? '|'.Str::uuid() : ''));
         if ($before = SheetUpload::where('fingerprint', $fingerprint)->first()) {
-            throw new AlreadyUploaded($before);
+            return self::bringBack($before, $path);
         }
 
         $disk = config('sheetload.disk');
@@ -59,5 +59,24 @@ class Sheetload
 
             throw new AlreadyUploaded(SheetUpload::where('fingerprint', $fingerprint)->firstOrFail());
         }
+    }
+
+    /** The same file again. It is only wanted when loading it failed and it is no longer kept: then it goes on where it was. */
+    private static function bringBack(SheetUpload $before, string $path): SheetUpload
+    {
+        if ($before->status !== SheetUpload::FAILED || $before->fileExists()) {
+            throw new AlreadyUploaded($before);
+        }
+
+        $stream = fopen($path, 'r');
+        $kept = Storage::disk($before->disk)->put($before->path, $stream);
+        if (is_resource($stream)) {
+            fclose($stream);
+        }
+        if (! $kept) {
+            throw new SheetloadException('The file could not be kept on the server.');
+        }
+
+        return $before->retry() ? $before : throw new AlreadyUploaded($before);
     }
 }

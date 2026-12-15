@@ -44,7 +44,7 @@ abstract class SheetImport
     /**
      * What to do about rows with problems. Refuse and Skip check the whole file before anything is saved, so map() runs
      * twice for each row: it must not save anything itself. Only a SheetloadException or a validation error makes a
-     * row bad; any other exception stops the file.
+     * row bad; any other exception, and a database error behind any of them, stops the file.
      */
     public function onBadRow(): OnBadRow
     {
@@ -109,6 +109,25 @@ abstract class SheetImport
      * one is stopped at its row unless this says true.
      */
     public function ignoresColumnsWithoutHeading(): bool
+    {
+        return false;
+    }
+
+    /**
+     * Whether two columns with the same heading are taken, the second as "amount_2", the third as "amount_3". Unless this
+     * says true, a sheet with values in both is refused: an import that only reads "amount" would lose the second.
+     */
+    public function allowsRepeatedHeadings(): bool
+    {
+        return false;
+    }
+
+    /**
+     * With OnBadRow::Refuse or Skip: whether rows with the same uniqueBy() columns but other values are bad. Otherwise
+     * one of them is kept, as onDuplicate() says, and the others are counted as repeated. Rows that are the same in
+     * everything map() returns are repeated, not bad.
+     */
+    public function refusesConflictingRows(): bool
     {
         return false;
     }
