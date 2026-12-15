@@ -1,0 +1,75 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { php: '8.2', laravel: '12.*', testbench: '^10.0' }
+          - { php: '8.3', laravel: '12.*', testbench: '^10.0' }
+          - { php: '8.4', laravel: '13.*', testbench: '^11.0' }
+          - { php: '8.5', laravel: '13.*', testbench: '^11.0' }
+          # Without the library that reads old Excel files: they must be refused politely.
+          - { php: '8.4', laravel: '13.*', testbench: '^11.0', without: 'phpoffice/phpspreadsheet' }
+    name: PHP ${{ matrix.php }} / Laravel ${{ matrix.laravel }} ${{ matrix.without && '/ no .xls' || '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: dom, iconv, mbstring, xmlreader, zip, gd, pdo_sqlite
+          coverage: none
+      - if: matrix.without
+        run: composer remove --dev --no-update --no-interaction ${{ matrix.without }}
+      - run: >
+          composer require --no-interaction --no-update
+          "laravel/framework:${{ matrix.laravel }}"
+      - run: composer require --dev --no-interaction --no-update "orchestra/testbench:${{ matrix.testbench }}"
+      - run: composer update --no-interaction --prefer-dist --no-progress
+      - run: vendor/bin/phpunit
+
+  databases:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { driver: mysql, image: 'mysql:8.0', port: 3306, user: root, health: 'mysqladmin ping -h 127.0.0.1 -ppassword' }
+          - { driver: mariadb, image: 'mariadb:11', port: 3306, user: root, health: 'healthcheck.sh --connect --innodb_initialized' }
+          - { driver: pgsql, image: 'postgres:16', port: 5432, user: postgres, health: 'pg_isready' }
+    name: ${{ matrix.image }}
+    services:
+      database:
+        image: ${{ matrix.image }}
+        env:
+          MYSQL_ROOT_PASSWORD: password
+          MYSQL_DATABASE: sheetload_test
+          POSTGRES_PASSWORD: password
+          POSTGRES_DB: sheetload_test
+        ports: ['${{ matrix.port }}:${{ matrix.port }}']
+        options: --health-cmd="${{ matrix.health }}" --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      SHEETLOAD_TEST_DRIVER: ${{ matrix.driver }}
+      SHEETLOAD_TEST_DB: sheetload_test
+      SHEETLOAD_TEST_PORT: ${{ matrix.port }}
+      SHEETLOAD_TEST_USER: ${{ matrix.user }}
+      SHEETLOAD_TEST_PASSWORD: password
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: dom, iconv, mbstring, xmlreader, zip, gd, pdo_mysql, pdo_pgsql
+          coverage: none
+      - run: composer update --no-interaction --prefer-dist --no-progress
+      - run: vendor/bin/phpunit
