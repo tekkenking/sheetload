@@ -38,7 +38,8 @@ class Loader
             if (! $this->isAboutTheFile($e)) {
                 report($e);
             }
-            $this->fail($upload, $import, $e instanceof RowFailed ? $e->row : null, $this->reason($e));
+            $sheet = (string) $import?->sheetName;
+            $this->fail($upload, $import, $e instanceof RowFailed ? $e->row : null, ($sheet === '' ? '' : 'Sheet "'.$sheet.'": ').$this->reason($e));
 
             return;
         } finally {
@@ -61,7 +62,9 @@ class Loader
 
         foreach ($reader->sheets() as $name => $rows) {
             if ($index >= $sheetReached && ($name === '' || $import->wantsSheet($name))) {
+                $import->sheetName = $name;
                 $this->readSheet($import, $rows, $index, $index === $sheetReached ? $rowReached : 0);
+                $import->sheetName = '';      // what goes wrong between two sheets is on neither
             }
             $index++;
         }
@@ -70,20 +73,24 @@ class Loader
     /** @param  Generator<int, array<int, mixed>>  $rows */
     private function readSheet(SheetImport $import, Generator $rows, int $sheet, int $reached): void
     {
-        $headings = [];
+        $headings = $titles = [];
         $block = [];
         $read = 0;
         $last = 0;
 
         foreach ($rows as $number => $cells) {
             if ($number === $import->headingRow()) {
-                $headings = $this->headings($cells);
+                $headings = $this->headings($titles = $cells);
             }
             if ($number <= max($reached, $import->headingRow()) || $this->blank($cells)) {
                 continue;
             }
             if ($headings === []) {
                 throw new SheetloadException('Row '.$import->headingRow().' of the sheet holds no headings.');
+            }
+
+            if (! $import->ignoresColumnsWithoutHeading()) {
+                $this->checkColumns(array_diff_key($cells, $headings), $titles, $number);
             }
 
             $row = [];
@@ -168,10 +175,36 @@ class Loader
         return $headings;
     }
 
+    /** A value the import would never be given, such as an amount, must not be lost without a word. */
+    private function checkColumns(array $cells, array $titles, int $number): void
+    {
+        foreach ($cells as $column => $value) {
+            if ($this->blank([$value])) {
+                continue;
+            }
+
+            $title = $titles[$column] ?? null;
+
+            throw new RowFailed($number, 'Column '.$this->letters($column).' holds a value but '.($this->blank([$title])
+                ? 'has no heading.'
+                : 'its heading "'.Str::limit((string) $title, 50).'" cannot be used. Give it a name in plain letters or numbers.'));
+        }
+    }
+
+    /** Column 28 is "AB". */
+    private function letters(int $column): string
+    {
+        for ($letters = ''; $column > 0; $column = intdiv($column - 1, 26)) {
+            $letters = chr(65 + ($column - 1) % 26).$letters;
+        }
+
+        return $letters;
+    }
+
     private function blank(array $cells): bool
     {
         foreach ($cells as $value) {
-            if ($value !== null && (! is_string($value) || trim($value) !== '')) {
+            if ($value !== null && (! is_string($value) || Str::trim($value) !== '')) {      // no-break spaces are spaces too
                 return false;
             }
         }

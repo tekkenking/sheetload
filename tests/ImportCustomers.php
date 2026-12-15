@@ -12,6 +12,9 @@ class ImportCustomers extends SheetImport
     public static array $unique = ['code'];
     /** @var callable|null */
     public static $onRow = null;
+    public static bool $ignores = false;
+    /** @var list<string> what was asked for in map(), rules() and save(), and the sheet it was asked on */
+    public static array $seen = [];
 
     public function model(): string
     {
@@ -28,13 +31,33 @@ class ImportCustomers extends SheetImport
         return self::$duplicate;
     }
 
+    public function ignoresColumnsWithoutHeading(): bool
+    {
+        return self::$ignores;
+    }
+
+    public function save(array $rows): array
+    {
+        self::$seen[] = 'save '.$this->sheetName.' '.implode(',', array_keys($rows));
+
+        return parent::save($rows);
+    }
+
+    public function failed(): void
+    {
+        self::$seen[] = 'failed '.$this->sheetName;
+    }
+
     public function rules(): array
     {
+        self::$seen[] = 'rules '.$this->sheetName;
+
         return ['name' => 'required'];
     }
 
     public function map(array $row): ?array
     {
+        self::$seen[] = 'map '.$this->sheetName.' '.$row['customer_code'];
         if (self::$onRow) {
             (self::$onRow)($row);
         }
