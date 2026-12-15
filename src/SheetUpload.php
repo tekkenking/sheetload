@@ -4,6 +4,7 @@ namespace Tekkenking\Sheetload;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Storage;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
  * One uploaded file: how far it is, what became of its rows and, when it stopped, why.
@@ -15,13 +16,17 @@ use Illuminate\Support\Facades\Storage;
  * @property int $rows_read
  * @property int $rows_added
  * @property int $rows_repeated
+ * @property int $rows_checked
+ * @property int $rows_bad
  * @property int|null $failed_row
  * @property string|null $failure
+ * @property string|null $problems the path of the list of bad rows
  * @property array<string, mixed>|null $options
  */
 class SheetUpload extends Model
 {
     public const WAITING = 'waiting';
+    public const CHECKING = 'checking';
     public const LOADING = 'loading';
     public const DONE = 'done';
     public const FAILED = 'failed';
@@ -31,6 +36,7 @@ class SheetUpload extends Model
     protected $casts = [
         'options' => 'array', 'finished_at' => 'datetime', 'sheet' => 'integer', 'row' => 'integer', 'rows_read' => 'integer',
         'rows_added' => 'integer', 'rows_repeated' => 'integer', 'attempts' => 'integer', 'failed_row' => 'integer',
+        'rows_checked' => 'integer', 'rows_bad' => 'integer', 'checked_at' => 'datetime',
     ];
 
     public function getConnectionName(): ?string
@@ -38,12 +44,32 @@ class SheetUpload extends Model
         return config('sheetload.connection') ?? parent::getConnectionName();
     }
 
-    /** Puts a failed file back in line. It goes on after the last row that was saved. */
+    /** Puts a failed file back in line. It is checked again if its import asks for that, and goes on after the last row that was saved. */
     public function retry(): bool
     {
         return $this->newQuery()->whereKey($this->getKey())->where('status', self::FAILED)->update([
-            'status' => self::WAITING, 'attempts' => 0, 'failed_row' => null, 'failure' => null,
+            'status' => self::WAITING, 'attempts' => 0, 'failed_row' => null, 'failure' => null, 'checked_at' => null,
         ]) === 1 && $this->refresh();
+    }
+
+    /** The list of bad rows as a .csv file to download, or null when there is none. Who may have it is for the application to decide. */
+    public function downloadProblems(): ?StreamedResponse
+    {
+        if ($this->problems === null || ! Storage::disk($this->disk)->exists($this->problems)) {
+            return null;
+        }
+
+        $name = str_replace(['/', '\\'], '-', pathinfo($this->name, PATHINFO_FILENAME));
+
+        return Storage::disk($this->disk)->download($this->problems, $name.' - problems.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
+
+    public function deleteProblems(): void
+    {
+        if ($this->problems !== null) {
+            Storage::disk($this->disk)->delete($this->problems);
+            $this->update(['problems' => null]);
+        }
     }
 
     public function fileExists(): bool

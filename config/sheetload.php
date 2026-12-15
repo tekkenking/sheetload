@@ -11,7 +11,12 @@ return [
     'folder' => 'sheetload',
     'delete_when_done' => false,
 
-    // Adds "php artisan sheetload:run" to the schedule, every minute. The server's cron must run schedule:run.
+    // The list of bad rows holds people's data: after this many days it is deleted. Null keeps it. No more than
+    // "problems_listed" problems are written to one list, and a file with more is not loaded.
+    'keep_problems' => 30,
+    'problems_listed' => 50000,
+
+    // Adds "php artisan sheetload:run" to the schedule, every minute, and "sheetload:clean", every day. The server's cron must run schedule:run.
     'schedule' => true,
 
     // Rows saved together, in one transaction.

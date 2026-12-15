@@ -3,6 +3,7 @@
 namespace Tekkenking\Sheetload;
 
 use Illuminate\Database\Eloquent\Model;
+use Throwable;
 
 /** Saves a block with a few large statements instead of one or more for each row, and never the same record twice. */
 class BulkSave
@@ -95,6 +96,18 @@ class BulkSave
         }
 
         return $model->getAttributes() + $now;
+    }
+
+    /** Whether the row says which record it is, as save() will ask. */
+    public function checkKey(array $values, int $number): void
+    {
+        try {
+            $this->key($this->record($values, []), $this->import->uniqueBy(), $number);
+        } catch (RowFailed $e) {
+            throw $e;
+        } catch (Throwable $e) {
+            throw new RowFailed($number, $e->getMessage(), $e);
+        }
     }
 
     private function key(array $record, array $unique, int $number): string

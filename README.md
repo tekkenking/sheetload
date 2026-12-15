@@ -9,6 +9,7 @@ Loads large Excel and CSV uploads into Laravel in the background.
 - **Low memory.** `.xlsx` and `.csv` files are read one row at a time. An `.xlsx` file of 200,000 rows took about 65 MB.
 - **Fast saving.** Rows are saved 1,000 at a time with a few large statements.
 - **No duplicates.** The same file is taken once, and the same record is saved once.
+- **Checked first, if you like.** The whole file is tested before anything is saved, and the bad rows come as a list to download.
 - **Safe after a crash.** Loading continues at the next row.
 - **One run at a time.** Overlapping runs leave at once.
 
@@ -117,11 +118,83 @@ SheetUpload::latest()->paginate();
 
 | Column | Meaning |
 | --- | --- |
-| `status` | `waiting`, `loading`, `done` or `failed` |
+| `status` | `waiting`, `checking`, `loading`, `done` or `failed` |
+| `rows_checked`, `rows_bad` | When the file is [checked first](#check-the-file-before-loading-it): rows checked so far, and how many have problems |
 | `rows_read`, `rows_added`, `rows_repeated` | Counts so far. With `Update`, repeated rows were updated. |
 | `failed_row`, `failure` | Where the file stopped, and why. In a workbook, `failure` starts with the sheet: `Sheet "March": The name field is required.` |
 
 `$upload->retry()` puts a failed file back in line. It goes on after the last block that was saved.
+
+## Check the file before loading it
+
+By default a file stops at its first bad row, and the blocks before it stay saved. An import can ask for a check first:
+
+```php
+use Tekkenking\Sheetload\OnBadRow;
+
+public function onBadRow(): OnBadRow
+{
+    return OnBadRow::Refuse;
+}
+```
+
+| | What happens |
+| --- | --- |
+| `OnBadRow::Stop` | The default. No check; the file stops at its first bad row. |
+| `OnBadRow::Refuse` | The file is loaded only if the check finds every row good. |
+| `OnBadRow::Skip` | The good rows are loaded and the bad ones left out. `badRowLimit()` can set a limit: with `5`, nothing is loaded when more than 5% are bad. A file without one good row is marked `failed`. |
+
+The check saves no rows and, like loading, reads `.xlsx` and `.csv` one row at a time. Bad rows go to a file on the disk
+as they are found, so their number makes no difference to the memory. The person gets them as a `.csv`:
+
+```php
+// in a controller, after checking that this person may see the upload
+return $upload->downloadProblems() ?? abort(404);
+```
+
+| Sheet | Row | Column | Value | Problem |
+| --- | --- | --- | --- | --- |
+| March | 152 | amount | 12,5OO | The amount field must be a number. |
+
+`Column` is the name `map()` gives the value.
+
+**What makes a row bad:** a rule in `rules()`, a value without a heading, an empty `uniqueBy()` column, a problem from
+`checkRows()`, or a `SheetloadException` thrown in `map()`. Any other exception, such as a lost connection, says nothing
+about the row: it stops the file and goes to the log.
+
+**Questions to the database.** The rule `exists` asks once for every row. `checkRows()` gets a whole block, so one query
+does. It works without a check too.
+
+```php
+/** @param array<int, array<string, mixed>> $rows row number => what map() returned */
+public function checkRows(array $rows): array
+{
+    $known = Member::whereIn('number', array_column($rows, 'member_number'))->pluck('number')->flip();
+
+    return array_map(
+        fn (array $row) => ['member_number' => 'There is no member with this number.'],
+        array_filter($rows, fn (array $row) => ! isset($known[$row['member_number']])),
+    );      // row number => problem, or row number => [column => problem]
+}
+```
+
+**Columns a sheet must have.** With or without a check, a file whose sheet lacks one stops there: `The column "Amount" is missing.`
+
+```php
+public function requiredHeadings(): array
+{
+    return ['Member Number', 'Amount'];
+}
+```
+
+Good to know:
+
+- The file is read twice, so it takes longer.
+- `map()` runs twice for each row. It must not save anything itself.
+- Rows that go bad between the check and the load stop the file. They are never left out without being on the list.
+- A file with more problems than `problems_listed` is not loaded.
+- The check knows your rules, not the database's: a text too long for its column is still refused while loading.
+- The list holds people's data. It is kept on the upload's disk and deleted after `keep_problems` days.
 
 ## Every value needs a heading
 
@@ -182,6 +255,7 @@ Without `uniqueBy()`, only the first, third and fourth apply: rows repeated in t
 | --- | --- |
 | `headingRow()` | The headings are not in row 1 |
 | `wantsSheet($name)` | Load only some sheets. All are loaded by default. Not asked for `.csv`. |
+| `onBadRow()`, `badRowLimit()`, `checkRows()`, `requiredHeadings()` | [Check the file before loading it](#check-the-file-before-loading-it) |
 | `ignoresColumnsWithoutHeading()` | Pass over values in columns without a heading instead of stopping the file |
 | `save($rows)` | Save in your own way, e.g. to several tables. It receives a block of mapped rows, each under its row number, and returns `['added' => n, 'repeated' => n]`. |
 | `done()`, `failed()` | Notify someone, clear a cache |
@@ -200,14 +274,16 @@ the sheet name and the row number together point to one row of the file. For `.c
 | `attempts` | 3 | A file that kills its run this many times without progress is marked failed |
 | `disk`, `folder` | `local`, `sheetload` | Where uploads are kept. Use a private disk. |
 | `delete_when_done` | false | Delete a file once it is loaded |
-| `schedule` | true | Turn off to schedule `sheetload:run` yourself |
+| `keep_problems` | 30 | Days a list of bad rows is kept. `null` keeps it. |
+| `problems_listed` | 50000 | Problems written to one list |
+| `schedule` | true | Turn off to schedule `sheetload:run` (every minute) and `sheetload:clean` (daily) yourself |
 | `connection` | null | Connection of the uploads table; the models must use the same one |
 
 After changing settings on a server: `php artisan optimize`.
 
 ## Good to know
 
-- A bad row stops its file at that block. Earlier blocks stay saved, and the next file is loaded.
+- Unless the file is checked first, a bad row stops it at that block. Earlier blocks stay saved, and the next file is loaded.
 - Rows are saved in bulk, so model events (`created`, `saved`) and observers do not run. Casts and mutators do.
 - Dates are numbers in Excel files. Always read them with `ExcelDate::parse()`. Workbooks using the old 1904 date system are not adjusted.
 - On MySQL, `Update` also applies when a row matches another unique index of the table.

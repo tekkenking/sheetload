@@ -9,6 +9,8 @@ use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Orchestra\Testbench\TestCase as Testbench;
 use RuntimeException;
+use Tekkenking\Sheetload\OnBadRow;
+use Tekkenking\Sheetload\OnDuplicate;
 use Tekkenking\Sheetload\SheetloadServiceProvider;
 use Tekkenking\Sheetload\SheetUpload;
 use ZipArchive;
@@ -20,6 +22,8 @@ use ZipArchive;
  */
 abstract class TestCase extends Testbench
 {
+    protected const HEADINGS = ['Customer Code', 'Name', 'Balance', 'Joined'];
+
     private array $files = [];
 
     protected function getPackageProviders($app): array
@@ -59,6 +63,16 @@ abstract class TestCase extends Testbench
             $table->unique('code');
         });
         Storage::fake('local');
+
+        ImportCustomers::$duplicate = OnDuplicate::Skip;
+        ImportCustomers::$unique = ['code'];
+        ImportCustomers::$onRow = null;
+        ImportCustomers::$ignores = false;
+        ImportCustomers::$seen = [];
+        ImportCustomers::$onBad = OnBadRow::Stop;
+        ImportCustomers::$limit = null;
+        ImportCustomers::$required = [];
+        ImportCustomers::$check = null;
     }
 
     protected function tearDown(): void
