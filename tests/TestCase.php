@@ -139,6 +139,12 @@ abstract class TestCase extends Testbench
     }
 
     /** @param list<array> $rows */
+    protected function csv(array $rows): string
+    {
+        return $this->text(implode("\n", array_map(fn (array $row) => implode(',', $row), $rows)));
+    }
+
+    /** @param list<array> $rows */
     protected function sheet(array $rows, string $name = 'customers.xlsx'): string
     {
         return $this->workbook(['Sheet1' => [['Customer Code', 'Name', 'Balance', 'Joined'], ...$rows]], $name);

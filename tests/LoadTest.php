@@ -5,6 +5,7 @@ namespace Tekkenking\Sheetload\Tests;
 use Error;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
@@ -28,6 +29,8 @@ class LoadTest extends TestCase
         ImportCustomers::$duplicate = OnDuplicate::Skip;
         ImportCustomers::$unique = ['code'];
         ImportCustomers::$onRow = null;
+        ImportCustomers::$ignores = false;
+        ImportCustomers::$seen = [];
     }
 
     public function test_a_file_is_queued_then_loaded_in_blocks(): void
@@ -387,5 +390,135 @@ class LoadTest extends TestCase
         $events = array_filter(app(Schedule::class)->events(), fn ($event) => str_contains((string) $event->command, 'sheetload:run'));
         $this->assertCount(1, $events);
         $this->assertSame('* * * * *', reset($events)->expression);
+    }
+
+    private const HEADINGS = ['Customer Code', 'Name', 'Balance', 'Joined'];
+
+    /** @return array<string, array{string, list<array>, string}> */
+    public static function valuesWithoutHeading(): array
+    {
+        $file = fn (?string $heading, mixed $value) => [[...self::HEADINGS, $heading], ['A', 'One'], ['B', 'Two', null, null, $value], ['C', 'Three']];
+        $none = 'Column E holds a value but has no heading.';
+        $far = [['Customer Code', 'Name', 'Balance', 'Joined'], ['A', 'One'], ['B', 'Two', ...array_fill(0, 26, null), 'far']];
+
+        return [
+            '.xlsx' => ['xlsx', $file(null, 777), $none],
+            '.csv' => ['csv', $file(null, 777), $none],
+            'nought is a value' => ['xlsx', $file(null, 0), $none],
+            'a heading of spaces' => ['xlsx', $file("\u{A0} ", 777), $none],
+            'a heading of symbols, .xlsx' => ['xlsx', $file('#', 777), 'Column E holds a value but its heading "#" cannot be used'],
+            'a heading of symbols, .csv' => ['csv', $file('%', 777), 'Column E holds a value but its heading "%" cannot be used'],
+            'a heading in letters that give no name' => ['xlsx', $file('東京', 777), 'Column E holds a value but its heading "東京" cannot be used'],
+            'nothing else in the row' => ['csv', [self::HEADINGS, ['A', 'One'], [null, null, null, null, 777]], $none],
+            'an amount split by its own comma' => ['csv', [['Customer Code', 'Joined', 'Name', 'Balance'], ['A', null, 'One', '200'], ['B', null, 'Two', '1', '500']], $none],
+            'past column Z' => ['csv', $far, 'Column AC holds a value but has no heading.'],
+        ];
+    }
+
+    #[DataProvider('valuesWithoutHeading')]
+    public function test_a_value_without_a_heading_stops_the_file_at_its_row(string $type, array $rows, string $says): void
+    {
+        Exceptions::fake();
+        config(['sheetload.block' => 1]);
+        Sheetload::queue($type === 'csv' ? $this->csv($rows) : $this->workbook(['S' => $rows]), ImportCustomers::class);
+        $this->run1();
+
+        $this->assertSame(['failed', 3], [$this->upload()->status, $this->upload()->failed_row]);
+        $this->assertStringContainsString($says, $this->upload()->failure);
+        $this->assertSame(['A'], $this->codes());
+        Exceptions::assertNothingReported();
+    }
+
+    public function test_a_naira_sign_is_a_heading(): void
+    {
+        ImportCustomers::$onRow = function (array $row) {
+            $this->assertSame(777, $row['n']);
+        };
+        Sheetload::queue($this->workbook(['S' => [[...self::HEADINGS, '₦'], ['A', 'One', null, null, 777]]]), ImportCustomers::class);
+        $this->run1();
+        $this->assertSame(['done', null], [$this->upload()->status, $this->upload()->failure]);
+    }
+
+    public function test_an_import_can_pass_over_values_without_a_heading(): void
+    {
+        ImportCustomers::$ignores = true;
+        $rows = [[...self::HEADINGS, null, '#'], ['A', 'One', null, null, 777, 1]];
+        Sheetload::queue($this->workbook(['S' => $rows]), ImportCustomers::class);
+        Sheetload::queue($this->csv([...$rows, ['B', 'Two', null, null, 'note', 2]]), ImportCustomers::class);
+        $this->run1();
+
+        $this->assertSame([['done', null], ['done', null]], [[$this->upload()->status, $this->upload()->failure], [$this->upload(2)->status, $this->upload(2)->failure]]);
+        $this->assertSame(['A', 'B'], $this->codes());
+    }
+
+    public function test_blank_columns_load_with_or_without_a_heading(): void
+    {
+        $rows = [[...self::HEADINGS, null, '#', ''], ['A', 'One', null, null, null, '', " \t\u{A0}"], [null, null, null, null, '  ', "\u{A0}"], ['B', 'Two', null, null, '  ']];
+        Sheetload::queue($this->workbook(['S' => $rows]), ImportCustomers::class);
+        Sheetload::queue($this->text("customer code,name,balance,joined,,,\nC,Three,,,,,\n,,,,,,\nD,Four,,, ,,\nE,Five,,,,,,,,,\n"), ImportCustomers::class);
+        $this->run1();
+
+        $this->assertSame(['done', null, 2], [$this->upload()->status, $this->upload()->failure, $this->upload()->rows_read]);
+        $this->assertSame(['done', null, 3], [$this->upload(2)->status, $this->upload(2)->failure, $this->upload(2)->rows_read]);
+        $this->assertSame(['A', 'B', 'C', 'D', 'E'], $this->codes());
+    }
+
+    public function test_an_import_knows_the_sheet_a_row_is_on(): void
+    {
+        Sheetload::queue($this->workbook(['One' => [self::HEADINGS, ['A', 'x'], ['B', 'x']], '2026' => [self::HEADINGS, ['C', 'x'], ['D', 'x']]]), ImportCustomers::class);
+        $this->run1();
+        $this->assertSame('done', $this->upload()->status);
+        $this->assertSame([
+            'map One A', 'rules One', 'map One B', 'rules One', 'save One 2,3',
+            'map 2026 C', 'rules 2026', 'map 2026 D', 'rules 2026', 'save 2026 2,3',
+        ], ImportCustomers::$seen);
+
+        ImportCustomers::$seen = [];
+        Sheetload::queue($this->csv([self::HEADINGS, ['E', 'x']]), ImportCustomers::class);
+        $this->run1();
+        $this->assertSame(['map  E', 'rules ', 'save  2'], ImportCustomers::$seen);
+    }
+
+    public function test_the_sheet_is_right_when_a_file_goes_on_in_a_later_one(): void
+    {
+        config(['sheetload.block' => 1]);
+        $sheet = fn (string ...$codes) => [self::HEADINGS, ...array_map(fn (string $code) => [$code, 'x'], $codes)];
+        Sheetload::queue($this->workbook(['One' => $sheet('A', 'B'), 'Two' => $sheet('C', 'D'), 'Three' => $sheet('E')]), ImportCustomers::class);
+
+        ImportCustomers::$onRow = fn (array $row) => $row['customer_code'] === 'D' ? throw new Error('power cut') : null;
+        $this->run1();
+        $this->assertSame([1, 2], [$this->upload()->sheet, $this->upload()->row]);
+        $this->upload()->update(['status' => 'loading']);      // as a crash leaves it
+
+        ImportCustomers::$onRow = null;
+        ImportCustomers::$seen = [];
+        $this->run1();
+        $this->assertSame(['done', 5], [$this->upload()->status, $this->upload()->rows_added]);
+        $this->assertSame(['map Two D', 'rules Two', 'save Two 3', 'map Three E', 'rules Three', 'save Three 2'], ImportCustomers::$seen);
+    }
+
+    public function test_a_failure_names_the_sheet(): void
+    {
+        $good = [self::HEADINGS, ['A', 'One'], ['B', 'Two']];
+        foreach ([
+            [self::HEADINGS, ['C', 'Three'], ['D', null]],           // a rule
+            [self::HEADINGS, ['C', 'x', null, null, 777]],      // a value without a heading
+            [self::HEADINGS, ['C', 'x'], [null, 'no code']],         // found while saving
+            [[null], ['C', 'x']],                                    // no headings at all
+        ] as $bad) {
+            Sheetload::queue($this->workbook(['One' => $good, 'Two' => $bad]), ImportCustomers::class);
+        }
+        Sheetload::queue($this->csv([self::HEADINGS, ['D', null]]), ImportCustomers::class);
+        $this->run1();
+
+        $this->assertSame([3, 2, 3, null, 2], array_map(fn (int $id) => $this->upload($id)->failed_row, range(1, 5)));
+        $this->assertSame([
+            'Sheet "Two": The name field is required.',
+            'Sheet "Two": Column E holds a value but has no heading.',
+            'Sheet "Two": "code" is empty, and it is what tells one record from another.',
+            'Sheet "Two": Row 1 of the sheet holds no headings.',
+            'The name field is required.',
+        ], array_map(fn (int $id) => $this->upload($id)->failure, range(1, 5)));
+        $this->assertSame(['failed Two', 'failed Two', 'failed Two', 'failed Two', 'failed '], array_values(preg_grep('/^failed/', ImportCustomers::$seen)));
     }
 }

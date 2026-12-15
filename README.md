@@ -119,9 +119,29 @@ SheetUpload::latest()->paginate();
 | --- | --- |
 | `status` | `waiting`, `loading`, `done` or `failed` |
 | `rows_read`, `rows_added`, `rows_repeated` | Counts so far. With `Update`, repeated rows were updated. |
-| `failed_row`, `failure` | Where the file stopped, and why |
+| `failed_row`, `failure` | Where the file stopped, and why. In a workbook, `failure` starts with the sheet: `Sheet "March": The name field is required.` |
 
 `$upload->retry()` puts a failed file back in line. It goes on after the last block that was saved.
+
+## Every value needs a heading
+
+A value in a column without a heading never reaches `map()`. So that it is not lost unseen, the file stops at that row:
+
+- `Column C holds a value but has no heading.`
+- `Column C holds a value but its heading "#" cannot be used. Give it a name in plain letters or numbers.`
+
+This also catches a `.csv` amount such as `1,500` that was written without quotation marks and split in two. Columns that
+hold nothing but spaces, and extra separators at the end of a `.csv` row, are no problem. Rows above the headings are not
+looked at.
+
+If your sheets have notes beside the table, let the import pass over them:
+
+```php
+public function ignoresColumnsWithoutHeading(): bool
+{
+    return true;
+}
+```
 
 ## Kinds of file
 
@@ -162,8 +182,12 @@ Without `uniqueBy()`, only the first, third and fourth apply: rows repeated in t
 | --- | --- |
 | `headingRow()` | The headings are not in row 1 |
 | `wantsSheet($name)` | Load only some sheets. All are loaded by default. Not asked for `.csv`. |
-| `save($rows)` | Save in your own way, e.g. to several tables. It receives a block of mapped rows and returns `['added' => n, 'repeated' => n]`. |
+| `ignoresColumnsWithoutHeading()` | Pass over values in columns without a heading instead of stopping the file |
+| `save($rows)` | Save in your own way, e.g. to several tables. It receives a block of mapped rows, each under its row number, and returns `['added' => n, 'repeated' => n]`. |
 | `done()`, `failed()` | Notify someone, clear a cache |
+
+`$this->sheetName` is the sheet being read, in `map()`, `rules()` and `save()`. A block never holds rows of two sheets, so
+the sheet name and the row number together point to one row of the file. For `.csv` it is an empty string.
 
 ## Settings
 

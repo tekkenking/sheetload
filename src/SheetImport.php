@@ -10,6 +10,9 @@ abstract class SheetImport
 {
     public SheetUpload $upload;
 
+    /** The sheet being read, for map(), rules() and save(); in failed(), the one the file stopped on. Empty for a .csv file. */
+    public string $sheetName = '';
+
     /** @return class-string<\Illuminate\Database\Eloquent\Model> */
     abstract public function model(): string;
 
@@ -66,6 +69,15 @@ abstract class SheetImport
     public function wantsSheet(string $name): bool
     {
         return true;
+    }
+
+    /**
+     * Whether values in a column without a usable heading are passed over. They never reach map(), so a file that holds
+     * one is stopped at its row unless this says true.
+     */
+    public function ignoresColumnsWithoutHeading(): bool
+    {
+        return false;
     }
 
     /**
