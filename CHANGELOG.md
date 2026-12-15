@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.3.0] - not released yet
+## [0.3.0] - 2026-12-15
 
 Run `php artisan migrate` after upgrading: `sheet_uploads` gets four columns. Imports behave as before until they ask for
 a check.

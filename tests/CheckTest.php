@@ -6,6 +6,8 @@ use Error;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Storage;
+use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Writer\Xls;
 use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
 use Tekkenking\Sheetload\OnBadRow;
@@ -326,5 +328,39 @@ class CheckTest extends TestCase
         $this->run1();
         $this->assertSame(['failed', 3, []], [$this->upload()->status, $this->upload()->failed_row, $this->codes()]);
         $this->assertStringContainsString('never closed', $this->upload()->failure);
+    }
+
+    public function test_old_excel_files_are_checked_too(): void
+    {
+        if (! class_exists(Xls::class)) {
+            $this->markTestSkipped('phpoffice/phpspreadsheet is not installed.');
+        }
+
+        // more rows than the reader takes at a time (5,000), with bad ones on both sides of that line and on the second sheet
+        $one = $this->customers(1, 5100);
+        $one[4998][1] = $one[4999][1] = null;      // rows 5000 and 5001
+        $book = new Spreadsheet();
+        $book->getActiveSheet()->setTitle('One')->fromArray([self::HEADINGS, ...$one]);
+        $book->createSheet()->setTitle('Two')->fromArray([self::HEADINGS, ['X1', 'x'], ['X2', 'x', null, 'soon'], ['X3', 'x', null, null, 777]]);
+        (new Xls($book))->save($path = $this->text('', 'old.xls'));
+
+        ImportCustomers::$onBad = OnBadRow::Refuse;
+        $this->assertStringEndsWith('.xls', Sheetload::queue($path, ImportCustomers::class)->path);
+        $this->run1();
+        $this->assertSame(['failed', 5103, 4, 0, 5000], [$this->upload()->status, $this->upload()->rows_checked, $this->upload()->rows_bad, $this->upload()->rows_read, $this->upload()->failed_row]);
+        $this->assertSame([], $this->codes());
+        $this->assertSame([
+            ['One', '5000', 'name', '', 'The name field is required.'],
+            ['One', '5001', 'name', '', 'The name field is required.'],
+            ['Two', '3', '', '', '"soon" is not a date (d/m/Y).'],
+            ['Two', '4', 'E', '777', 'Column E holds a value but has no heading.'],
+        ], $this->problems());
+
+        ImportCustomers::$onBad = OnBadRow::Skip;
+        $this->upload()->retry();
+        $this->run1();
+        $this->assertSame(['done', null, 5099], [$this->upload()->status, $this->upload()->failure, $this->upload()->rows_added]);
+        $this->assertSame(5099, DB::table('customers')->count());
+        $this->assertSame(0, DB::table('customers')->whereIn('code', ['C04999', 'C05000', 'X2', 'X3'])->count());
     }
 }
