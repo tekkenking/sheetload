@@ -87,7 +87,6 @@ For an export, Laravel Excel holds the whole workbook until it is saved. Sheetlo
 Needs PHP 8.2+, Laravel 12 or 13, and MySQL, MariaDB, PostgreSQL or SQLite.
 
 ```bash
-composer config repositories.sheetload vcs https://github.com/tekkenking/sheetload
 composer require tekkenking/sheetload
 php artisan migrate
 ```
