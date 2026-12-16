@@ -8,6 +8,7 @@ use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use PhpOffice\PhpSpreadsheet\Reader\IReadFilter;
 use PhpOffice\PhpSpreadsheet\Reader\Xls;
 use PhpOffice\PhpSpreadsheet\RichText\RichText;
+use PhpOffice\PhpSpreadsheet\Shared\Date;
 use Throwable;
 
 /**
@@ -64,10 +65,19 @@ class XlsReader implements Reader
             }
         });
 
+        // the library says how the file counts its days in a setting the whole application shares
+        $calendar = Date::getExcelCalendar();
+        Date::setExcelCalendar(Date::CALENDAR_WINDOWS_1900);
         try {
             $book = $reader->load($this->path);
+            $from1904 = Date::getExcelCalendar() === Date::CALENDAR_MAC_1904;
         } catch (Throwable $e) {
             throw $this->unreadable($e);
+        } finally {
+            Date::setExcelCalendar($calendar);
+        }
+        if ($from1904) {
+            throw new SheetloadException(self::FROM_1904);
         }
 
         $sheet = $book->getSheetByName($name) ?? $book->getActiveSheet();

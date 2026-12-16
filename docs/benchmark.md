@@ -26,7 +26,8 @@ opening it many times, large chunks mean holding more cells. Sheetload goes thro
 one row at a time, plus the block it is about to save.
 
 **What it does not show.** Laravel Excel can spread the chunks over several queue workers, which shortens the time but not
-the memory each one needs. It also does much that Sheetload does not, such as exports.
+the memory each one needs. It also does much that Sheetload does not, such
+as styles, totals and other file formats.
 
 ## Export
 

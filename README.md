@@ -253,6 +253,14 @@ They are cleaned by themselves, before the rules are applied, where the table's 
 | `1,500`, `1 500`, `₦1,500.00`, `NGN 1,500` | `1500` |
 | `-1,500`, `(1,500)` | `-1500` |
 | `1,50`, `1.500,00`, `12,5OO` | Not guessed: your rules refuse it |
+| `JAN 2025`, `PEF 001` | Not an amount: your rules refuse it |
+
+Any currency sign may stand beside the amount, or a real currency code such as `NGN` or `USD`. Add your own, or list only
+those you use, in `config/sheetload.php`:
+
+```php
+'currencies' => [...Number::CURRENCIES, 'GHC'],
+```
 
 To refuse such amounts instead, and take only plain numbers:
 
@@ -339,7 +347,9 @@ public function refusesConflictingRows(): bool
 
 > Row 847 has the same reference but other values.
 
-Rows that are the same in everything `map()` returns are still only repeated. Keys are compared letter by letter: if your
+Rows that are the same in everything `map()` returns are still only repeated. An object, such as a money object, is
+compared by what your model's cast stores of it. If that cannot be compared, as with an encrypted cast, the file stops and
+says which column. Keys are compared letter by letter: if your
 database takes `pay-1` and `PAY-1` for the same, use `strtoupper()` in `map()`.
 
 ### Values that would be lost
@@ -351,6 +361,7 @@ These are always checked:
 | Column F holds a value but has no heading. | Makes the row bad | `ignoresColumnsWithoutHeading()` |
 | Columns C and E have the same heading, "Amount". | Refuses the file | `allowsRepeatedHeadings()` |
 | Cell C3 holds a formula without a saved result. | Makes the row bad | Open the file in Excel and save it |
+| This workbook counts its dates from 1904. | Refuses the file | [Change its dates](#dates-from-1904) |
 
 Blank columns are fine. To allow one:
 
@@ -529,6 +540,16 @@ For another range, give the first and the last day:
 'paid_on' => ExcelDate::parseBetween('2020-01-01', '2025-12-31', $row['paid_on'], 'd/m/Y'),
 ```
 
+#### Dates from 1904
+
+Some workbooks made on older Macs count days from 1904, not 1900. The same number would be a date four years too early,
+and a cell does not say whether its number is a date, so the file is refused. To change it in Excel:
+
+1. Turn off "Use 1904 date system" (Windows: **File, Options, Advanced**. Mac: **Settings, Calculation**). Every date
+   moves back by 1,462 days.
+2. Type `1462` in an empty cell and copy it. Select the dates, then **Paste Special**, **Values** and **Add**.
+3. Check a few dates, clear the cell with `1462`, save and send the file again.
+
 ### Passing a row over
 
 Return `null`:
@@ -672,7 +693,15 @@ no number at all, stops the export, so that no total is wrong unseen:
 - Records are read in the order of their key, so changes meanwhile neither repeat nor lose one. An `orderBy()` or
   `limit()` in the query is refused.
 - Records added after the export started are left out.
-- Use `with()` and `whereHas()`, not a join that gives a record twice.
+- Use `with()` and `whereHas()` where you can. A join that gives a record twice is refused.
+- With a join, select the columns by name. Both tables have an `id`, and the last one selected takes the place of the
+  other, so a record with another table's `id` is refused:
+
+```php
+return Payment::query()
+    ->join('members', 'members.id', '=', 'payments.member_id')
+    ->select('payments.*', 'members.name as member_name');
+```
 
 ### More than a sheet holds
 
@@ -848,7 +877,7 @@ When the same file is sent again, it goes on as the same upload, where it was.
 | Largest tried | 200,000 rows, 86 MB | 1,500,000 rows, 24 MB (reading only) | 65,535 rows, 158 MB |
 | Numbers | Numbers | Text | Numbers |
 | Codes like `00123` | Kept, if the cell is text | Kept | Kept, if the cell is text |
-| Formula never worked out | Makes the row bad | | Read as `0`: the format cannot say it has no result |
+| Formula never worked out | Makes the row bad, also when the program saved `0` for it, as XlsxWriter does | | Read as `0`: the format cannot say it has no result |
 
 The content decides the type, not the name. A web page saved as `.xls` is refused.
 
@@ -899,6 +928,7 @@ php artisan vendor:publish --tag=sheetload-config
 | `keep_exports` | `7` | Days the file of an export is kept. `null`: for ever |
 | `keep_problems` | `30` | Days a list of bad rows is kept. `null`: for ever |
 | `problems_listed` | `50000` | Problems on one list |
+| `currencies` | `Number::CURRENCIES` | Codes taken for money [beside an amount](#amounts-like-1500) |
 | `schedule` | `true` | `false` to schedule the three commands yourself |
 | `connection` | `null` | Connection of the uploads table. Your models must use the same one. |
 
@@ -924,7 +954,9 @@ After changing settings on a server, run `php artisan optimize`.
 | `Loading was cut short 3 times` | Look for a server that restarts or runs out of memory, then `$upload->retry()` |
 | A large file is refused on upload | Raise `upload_max_filesize` and `post_max_size` in PHP, and your web server's limit |
 | Excel does not add up an exported amount | Name its column in [`numbers()`](#numbers) |
-| A date is a number like `46000` | Read it with `ExcelDate::parse()`. Workbooks on the old 1904 date system are not supported. |
+| A date is a number like `46000` | Read it with `ExcelDate::parse()` |
+| `This workbook counts its dates from 1904` | [Change its dates](#dates-from-1904) |
+| `an "id" that is not its own` | [Select the columns of the join by name](#the-query) |
 | Codes in a `.csv` lost their zeros | It was opened and saved in Excel. Export it again and send it as it is. |
 
 ## Tests

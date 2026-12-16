@@ -1,5 +1,7 @@
 <?php
 
+use Tekkenking\Sheetload\Number;
+
 return [
 
     // The database connection of the uploads table. Null is the application's default. The models you import into
@@ -22,6 +24,11 @@ return [
 
     // Days until the file of an export is deleted. Null keeps it.
     'keep_exports' => 7,
+
+    // The codes taken for money beside an amount, as in "NGN 1,500". Signs such as ₦ and $ always are. To add some:
+    // [...Number::CURRENCIES, 'GHC']. To have a code that is also a word in your files refused, such as ALL or TOP, list
+    // only those you use.
+    'currencies' => Number::CURRENCIES,
 
     // Adds "php artisan sheetload:run" and "sheetload:export" to the schedule, every minute, and "sheetload:clean", every day. The server's cron must run schedule:run.
     'schedule' => true,
