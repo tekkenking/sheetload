@@ -20,7 +20,7 @@ use Tekkenking\Sheetload\Sheetload;
 use Tekkenking\Sheetload\SheetloadException;
 use Tekkenking\Sheetload\SheetUpload;
 
-/** Gaps found by an outside audit of 0.3.0. */
+/** Gaps found by an outside audit: values lost or misread without a word. */
 class AuditTest extends TestCase
 {
     private const NO_RESULT = 'holds a formula without a saved result. Open the file in Excel, save it and send it again.';
