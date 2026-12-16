@@ -7,17 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-
-- Events: `FileQueued`, `FileChecked`, `BlockSaved`, `FileLoaded` and `FileFailed`, each with the upload. They can go to
-  queued listeners.
-- README: when to use Sheetload and when Laravel Excel, with a [comparison](docs/benchmark.md) you can repeat.
-
-### Changed
-
-- An exception in an import's `done()` or `failed()` goes to the log and the next file is loaded. It used to end the run,
-  and the files behind it waited for the next minute.
-
 ## [0.3.0] - 2026-12-16
 
 Checks a file before it is loaded, and closes ways in which a value could be lost or misread without a word. **Files
@@ -36,7 +25,10 @@ that used to load may now stop.** Run `php artisan migrate` after upgrading: `sh
   of the other one.
 - `allowsRepeatedHeadings()` and `ExcelDate::parseBetween()`, to allow what is now refused (see below).
 - The setting `keep_failed`: days until the file of a failed upload is deleted. Off by default.
+- Events: `FileQueued`, `FileChecked`, `BlockSaved`, `FileLoaded` and `FileFailed`, each with the upload. They can go to
+  queued listeners.
 - `rows_checked`, `rows_bad`, `problems` and `checked_at` on an upload, and the status `checking`.
+- README: when to use Sheetload and when Laravel Excel, with a [comparison](docs/benchmark.md) you can repeat.
 
 ### Changed
 
@@ -55,6 +47,8 @@ that used to load may now stop.** Run `php artisan migrate` after upgrading: `sh
 - `retry()` throws a `SheetloadException` when the file is no longer kept. It used to return `true`, and loading failed.
 - A failed upload whose file is no longer kept can be sent again: `Sheetload::queue()` puts the file back and returns the
   same upload. It used to throw `AlreadyUploaded`.
+- An exception in an import's `done()` or `failed()` goes to the log and the next file is loaded. It used to end the run,
+  and the files behind it waited for the next minute.
 - `XlsxReader` gives `MissingResult::Formula` for a formula without a result. This matters only if you use it directly.
 
 ## [0.2.0] - 2026-12-15
