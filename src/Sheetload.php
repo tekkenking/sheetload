@@ -6,6 +6,7 @@ use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Tekkenking\Sheetload\Events\FileQueued;
 
 class Sheetload
 {
@@ -50,7 +51,7 @@ class Sheetload
         }
 
         try {
-            return SheetUpload::create([
+            $upload = SheetUpload::create([
                 'import' => $import, 'name' => Str::limit($name, 250, ''), 'disk' => $disk, 'path' => $stored,
                 'fingerprint' => $fingerprint, 'options' => $options ?: null, 'status' => SheetUpload::WAITING,
             ])->refresh();
@@ -59,6 +60,9 @@ class Sheetload
 
             throw new AlreadyUploaded(SheetUpload::where('fingerprint', $fingerprint)->firstOrFail());
         }
+        Tell::event(new FileQueued($upload));
+
+        return $upload;
     }
 
     /** The same file again. It is only wanted when loading it failed and it is no longer kept: then it goes on where it was. */

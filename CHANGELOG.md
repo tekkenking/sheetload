@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Events: `FileQueued`, `FileChecked`, `BlockSaved`, `FileLoaded` and `FileFailed`, each with the upload. They can go to
+  queued listeners.
+- README: when to use Sheetload and when Laravel Excel, with a [comparison](docs/benchmark.md) you can repeat.
+
+### Changed
+
+- An exception in an import's `done()` or `failed()` goes to the log and the next file is loaded. It used to end the run,
+  and the files behind it waited for the next minute.
+
 ## [0.3.0] - 2026-12-16
 
 Checks a file before it is loaded, and closes ways in which a value could be lost or misread without a word. **Files

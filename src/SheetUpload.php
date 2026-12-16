@@ -5,6 +5,7 @@ namespace Tekkenking\Sheetload;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Storage;
 use Symfony\Component\HttpFoundation\StreamedResponse;
+use Tekkenking\Sheetload\Events\FileQueued;
 
 /**
  * One uploaded file: how far it is, what became of its rows and, when it stopped, why.
@@ -54,9 +55,15 @@ class SheetUpload extends Model
             throw new SheetloadException('The file is no longer kept on the server. Send it again.');
         }
 
-        return $this->newQuery()->whereKey($this->getKey())->where('status', self::FAILED)->update([
+        $queued = $this->newQuery()->whereKey($this->getKey())->where('status', self::FAILED)->update([
             'status' => self::WAITING, 'attempts' => 0, 'failed_row' => null, 'failure' => null, 'checked_at' => null,
-        ]) === 1 && $this->refresh();
+        ]) === 1;
+
+        if ($queued) {
+            Tell::event(new FileQueued($this->refresh()));
+        }
+
+        return $queued;
     }
 
     /** The list of bad rows as a .csv file to download, or null when there is none. Who may have it is for the application to decide. */
