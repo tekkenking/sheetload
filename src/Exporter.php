@@ -20,6 +20,9 @@ use UnitEnum;
 /** Writes one export, block by block. */
 class Exporter
 {
+    /** The key of each record once more, under a name no other column takes: a join can put another "id" in its place. */
+    private const KEY = 'sheetload_own_key';
+
     public function export(SheetDownload $download): void
     {
         $folder = $this->folder($download);
@@ -87,14 +90,14 @@ class Exporter
         $query = $this->query($export);
 
         // what is added from now on is left out, so that the end is in sight
-        $last = (clone $query)->orderByDesc($this->key($query))->first();
+        $last = $this->fetch((clone $query)->orderByDesc($this->key($query))->limit(1))->first();
         $this->update($download, ['rows_total' => $query->toBase()->getCountForPagination()]);
 
         $writer = $excel
             ? new XlsxWriter($folder, $headings, $export->sheetName(), $export->dateFormat())
             : new CsvWriter($folder.'/export.csv', $headings, $export->csvSeparator(), $export->csvForExcel());
 
-        foreach ($last ? $this->blocks($query->where($this->key($query), '<=', $this->keyOf($last))) : [] as $records) {
+        foreach ($last ? $this->blocks($query->where($this->key($query), '<=', $this->takeKey($last))) : [] as $records) {
             $written = 0;
             foreach ($records as $record) {
                 $cells = $export->map($record);
@@ -155,18 +158,20 @@ class Exporter
         $after = null;
 
         do {
-            $records = (clone $query)->when($after !== null, fn ($query) => $query->where($key, '>', $after))->orderBy($key)->limit($size + 1)->get();
+            $records = $this->fetch((clone $query)->when($after !== null, fn ($query) => $query->where($key, '>', $after))->orderBy($key)->limit($size + 1));
             $more = $records->count() > $size;
+            $keys = [];
 
             foreach ($records as $record) {
-                if ($this->keyOf($record) === $after) {
+                $keys[] = $own = $this->takeKey($record);
+                if ($own === $after) {
                     throw new LogicException('The query gives '.$record::class.' '.$after.' more than once, so some would be lost between two blocks. Use with() or whereHas() instead of a join.');
                 }
-                $after = $record->getKey();
+                $after = $own;
             }
             if ($more) {
                 $records->pop();
-                $after = $records->last()->getKey();
+                $after = $keys[$size - 1];
             }
             if ($records->isNotEmpty()) {
                 yield $records;
@@ -179,9 +184,34 @@ class Exporter
         return $query->getModel()->getQualifiedKeyName();
     }
 
-    private function keyOf(Model $record): mixed
+    /** @return \Illuminate\Database\Eloquent\Collection<int, Model> each with its own key beside what the query selects */
+    private function fetch(Builder $query): \Illuminate\Database\Eloquent\Collection
     {
-        return $record->getKey() ?? throw new LogicException('The query does not select the key of '.$record::class.', by which the records are read.');
+        $query = $query->applyScopes()->withoutGlobalScopes();      // now, as a scope can select columns too: the key comes last
+
+        if ($query->getQuery()->columns === null) {
+            $query->select('*');
+        }
+
+        return $query->addSelect($this->key($query).' as '.self::KEY)->get();
+    }
+
+    /** The record's own key. map() is to find it under its usual name, and nothing of what was added here. */
+    private function takeKey(Model $record): mixed
+    {
+        $row = $record->getRawOriginal();
+        $name = $record->getKeyName();
+
+        if (! array_key_exists($name, $row)) {
+            throw new LogicException('The query does not select the key of '.$record::class.', by which the records are read.');
+        }
+        if ((string) $row[$name] !== (string) $row[self::KEY]) {
+            throw new LogicException('The query gives '.$record::class.' an "'.$name.'" that is not its own, so another column has taken its place. Select the columns by name, and the other under a name of its own: '
+                .'->select(\''.$record->getTable().'.*\', \'other.'.$name.' as other_'.$name.'\').');
+        }
+        unset($record[self::KEY]);
+
+        return $row[self::KEY];
     }
 
     private function cell(mixed $value): mixed

@@ -2,6 +2,7 @@
 
 namespace Tekkenking\Sheetload;
 
+use Illuminate\Contracts\Database\Query\Expression;
 use Illuminate\Database\Eloquent\Model;
 use Throwable;
 
@@ -96,6 +97,17 @@ class BulkSave
         }
 
         return $model->getAttributes() + $now;
+    }
+
+    /** What the model keeps of the values, without what it adds itself. @return array<string, mixed> */
+    public function stored(array $values): array
+    {
+        return (clone $this->model)->forceFill($values)->getAttributes();
+    }
+
+    public function expression(Expression $expression): float|int|string
+    {
+        return $expression->getValue($this->model->getConnection()->getQueryGrammar());
     }
 
     /** Which record the row is about, as save() will ask. */

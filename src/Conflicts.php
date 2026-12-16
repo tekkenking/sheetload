@@ -4,7 +4,9 @@ namespace Tekkenking\Sheetload;
 
 use DateTimeInterface;
 use Generator;
+use Illuminate\Contracts\Database\Query\Expression;
 use LogicException;
+use Stringable;
 use UnitEnum;
 
 /**
@@ -124,16 +126,61 @@ class Conflicts
         $this->waiting[$file] = '';
     }
 
-    /** What map() gave, so that 5 and 5.0 are the same and so are two objects for one date. */
+    /**
+     * What map() gave, so that 5 and 5.0 are the same and so are two objects for one date. Of any other object, what the
+     * model stores of it: an object does not show from outside what it holds.
+     */
     private function text(array $values): string
     {
+        $hidden = array_filter($values, $this->hides(...));
+        $values = array_map($this->plain(...), array_diff_key($values, $hidden) + ($hidden === [] ? [] : $this->stored($values, $hidden)));
         ksort($values);
 
-        return (string) json_encode(array_map(fn (mixed $value) => match (true) {
+        return serialize($values);
+    }
+
+    private function hides(mixed $value): bool
+    {
+        return is_array($value) ? array_filter($value, $this->hides(...)) !== [] : is_object($value) && ! $value instanceof DateTimeInterface && ! $value instanceof UnitEnum;
+    }
+
+    private function plain(mixed $value): array|string|null
+    {
+        return match (true) {
+            $value === null => null,
+            is_array($value) => array_map($this->plain(...), $value),
             $value instanceof DateTimeInterface => $value->format('Y-m-d H:i:s.u'),
             $value instanceof UnitEnum => $value->name,
-            is_scalar($value) => (string) $value,
-            default => $value,
-        }, $values), JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR);
+            default => (string) $value,
+        };
+    }
+
+    /**
+     * @param  array<string, mixed>  $hidden  the values that are objects, or hold some
+     * @return array<string, mixed> the columns they are stored in
+     */
+    private function stored(array $values, array $hidden): array
+    {
+        $once = $this->keys->stored($values);
+        $again = $this->keys->stored($values);
+        $apart = array_diff_key($hidden, $once);      // a cast can store one object in columns of other names
+        $columns = array_intersect_key($once, $hidden) + ($apart === [] ? [] : array_diff_key($once, $values));
+
+        foreach ($columns as $column => $value) {
+            if ($value instanceof Expression) {
+                $columns[$column] = $again[$column] = (string) $this->keys->expression($value);
+            } elseif ($value instanceof Stringable) {
+                [$columns[$column], $again[$column]] = [(string) $value, (string) $again[$column]];
+            }
+            // encrypted, for one: other each time, though the value is the same
+            if ($this->hides($columns[$column]) || $this->plain($columns[$column]) !== $this->plain($again[$column] ?? null)) {
+                $names = isset($hidden[$column]) ? $column : implode('", "', array_keys($apart));
+
+                throw new LogicException('refusesConflictingRows() cannot compare "'.$names.'": '.$this->import::class.'::map() gives an object ('.get_debug_type($hidden[$column] ?? reset($apart)).'), and what '
+                    .$this->import->model().' stores of it is no plain value, or another each time. Give a text or a number instead.');
+            }
+        }
+
+        return $columns;
     }
 }

@@ -12,7 +12,8 @@ use ZipArchive;
  * The rows of an .xlsx file, one at a time, straight from the compressed file: one row in memory, whatever the size.
  *
  * Values are as stored: text, number, true or false, or null. Number formats are not applied, so a date is a number
- * (see ExcelDate). A formula gives the result saved in the file, or MissingResult::Formula when there is none.
+ * (see ExcelDate). A formula gives the result saved in the file, or MissingResult::Formula when there is none, or only a 0
+ * in a workbook whose formulas are still to be worked out.
  */
 class XlsxReader implements Reader
 {
@@ -28,6 +29,9 @@ class XlsxReader implements Reader
 
     /** Where each text starts in that file, 8 bytes each, and where the last one ends. */
     private string $starts = '';
+
+    /** Whether the program that wrote the file left the formulas to Excel. XlsxWriter then saves 0 as the result of each. */
+    private bool $formulasWait = false;
 
     public function __construct(private string $path)
     {
@@ -55,15 +59,24 @@ class XlsxReader implements Reader
         $folder = ltrim(dirname($workbook).'/', './');
         $relations = $this->relations($folder.'_rels/'.basename($workbook).'.rels', $folder);
 
+        $xml = $this->small($workbook) ?? throw new SheetloadException('The file holds no workbook.');
+        if ($this->isOn($xml, 'workbookPr', 'date1904')) {
+            throw new SheetloadException(self::FROM_1904);
+        }
+        $this->formulasWait = $this->isOn($xml, 'calcPr', 'fullCalcOnLoad');
         $this->keepTexts($this->target($relations, 'sharedStrings'));
 
-        $xml = $this->small($workbook) ?? throw new SheetloadException('The file holds no workbook.');
         foreach ($xml->xpath('//*[local-name()="sheets"]/*[local-name()="sheet"]') as $sheet) {
             $id = (string) ($sheet->xpath('@*[local-name()="id"]')[0] ?? '');
             if (($relations[$id]['type'] ?? '') === 'worksheet') {
                 yield (string) $sheet['name'] => $this->rows($relations[$id]['target']);
             }
         }
+    }
+
+    private function isOn(SimpleXMLElement $workbook, string $element, string $attribute): bool
+    {
+        return in_array(trim((string) ($workbook->xpath('/*/*[local-name()="'.$element.'"]/@'.$attribute)[0] ?? '')), ['1', 'true'], true);
     }
 
     /** @return Generator<int, array<int, mixed>> */
@@ -111,6 +124,10 @@ class XlsxReader implements Reader
 
         // only a text can be empty and still be a result: Excel writes t="str" with an empty <v>
         if (($stored === null || ($stored === '' && $type !== 'str')) && $this->child($cell, 'f')) {
+            return MissingResult::Formula;
+        }
+
+        if ($this->formulasWait && in_array($type, ['', 'n'], true) && is_numeric($stored) && (float) $stored === 0.0 && $this->child($cell, 'f')) {
             return MissingResult::Formula;
         }
 

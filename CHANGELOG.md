@@ -5,6 +5,29 @@ All notable changes to `tekkenking/sheetload` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-16
+
+Closes gaps found by an outside audit. **Files and exports that used to finish may now stop**, where their result was
+wrong without a word. There is no new migration.
+
+### Fixed
+
+- An export lost rows and still ended as `done` when a join put another table's `id` in the place of the model's own.
+  Such a query is now refused, with how to write it: `->select('payments.*', 'members.id as member_id')`. If you have
+  exported a query with a join and without `select()`, export it again.
+- A formula saved as `0` by a program that leaves the working out to Excel, as XlsxWriter does, was loaded as 0. It now
+  makes its row bad, like any formula without a saved result. A 0 that Excel worked out is still a 0.
+- A workbook that counts its dates from 1904 was loaded with every date 1,462 days early. It is now refused, `.xlsx` and
+  `.xls`, with how to change it.
+- `refusesConflictingRows()` took two objects for the same when their difference was in private properties, such as two
+  money objects. They are compared by what the model's cast stores of them. Where that cannot be compared, the file stops.
+- `JAN 2025` was cleaned to 2025, and `PEF 001` to 1: any three capital letters passed for a currency. Only real codes do.
+- The minus sign U+2212, as in `−₦1,500.00`, is read as a minus. Such an amount was refused.
+
+### Added
+
+- The setting `currencies` and the list `Number::CURRENCIES`, to add codes or leave some out.
+
 ## [0.3.0] - 2026-12-16
 
 Checks a file before it is loaded, writes exports, and closes ways in which a value could be lost or misread without a
