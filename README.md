@@ -14,12 +14,42 @@ $upload->refresh()->status;   // waiting, checking, loading, done or failed
 
 ## Features
 
-- **Low memory**: 200,000 rows in about 54 MB.
+- **Low memory**: 80 MB for 50,000 rows, 86 MB for 200,000.
 - **Fast**: rows are saved 1,000 at a time.
 - **Checked first**, if you want: nothing is saved until the whole file is tested.
 - **A list of bad rows** to download, with the row, the value and the problem.
 - **No duplicates**: neither the same file nor the same record.
 - **Safe after a crash**: it goes on at the next row.
+- **Events** for every step, to notify, show progress or start what comes next.
+
+## Sheetload or Laravel Excel?
+
+[Laravel Excel](https://laravel-excel.com) and [PhpSpreadsheet](https://phpspreadsheet.readthedocs.io), which it is
+built on, do nearly everything with spreadsheets. Sheetload does one thing: it loads large uploads safely.
+
+| You want to | Use |
+| --- | --- |
+| Load tens or hundreds of thousands of rows | **Sheetload** |
+| Let many people upload on a server with little memory | **Sheetload** |
+| Load money or stock, where no value may be lost or counted twice | **Sheetload** |
+| Give people a list of the rows to correct | **Sheetload** |
+| Export to Excel | Laravel Excel |
+| Load a small file and use the rows in the same request | Laravel Excel |
+| Read `.ods`, or many other formats | Laravel Excel |
+| Work with styles, charts or formulas, or edit a workbook | PhpSpreadsheet |
+
+They work side by side: Laravel Excel for your exports, Sheetload for your uploads.
+
+**Why not Laravel Excel for large uploads too?** It can, with chunks, but it opens the workbook again for every chunk.
+Sheetload goes through the file once, row by row. The same file, rules and table:
+
+| 50,000 rows, `.xlsx` | Memory | Time |
+| --- | --- | --- |
+| Sheetload | 80 MB | 13 s |
+| Laravel Excel, chunks of 10,000 | 642 MB | 28 s |
+| Laravel Excel, chunks of 1,000 | 618 MB | 128 s |
+
+[How this was measured](docs/benchmark.md)
 
 ## Contents
 
@@ -29,7 +59,8 @@ $upload->refresh()->status;   // waiting, checking, loading, done or failed
 - [Bad Rows](#bad-rows)
 - [Duplicates](#duplicates)
 - [Reading the Sheet](#reading-the-sheet)
-- [Saving and Notifying](#saving-and-notifying)
+- [Events](#events)
+- [Saving in Your Own Way](#saving-in-your-own-way)
 - [Following an Upload](#following-an-upload)
 - [File Types](#file-types)
 - [All Import Methods](#all-import-methods)
@@ -191,13 +222,13 @@ The rules you will need most:
 | An email, if there is one | `nullable\|email` | `ade@` | The email field must be a valid email address. |
 | No date in the future | `before_or_equal:today` | `09/12/2099` | The paid on field must be a date before or equal to today. |
 
-Three to avoid:
+All other Laravel rules work too. For three of them, large files have something better:
 
-| Rule | Why | Instead |
+| Instead of | Use | What you gain |
 | --- | --- | --- |
-| `unique` | A record loaded before would count as bad | [`uniqueBy()`](#duplicates) |
-| `exists` | It asks the database once for every row | [`checkRows()`](#check-against-the-database) |
-| `string` | Excel stores a code like `1001` as a number, which is refused | `required` or `max` |
+| `unique` | [`uniqueBy()`](#duplicates) | A repeated record is skipped or updated, not refused |
+| `exists` | [`checkRows()`](#check-against-the-database) | One query for 1,000 rows, not 1,000 queries |
+| `string` | `required` or `max:20` | Codes that Excel keeps as numbers, such as `1001`, pass too |
 
 ### Check that a column is there
 
@@ -507,14 +538,58 @@ public function csvEncoding(): string
 
 ---
 
-## Saving and Notifying
+## Events
 
-### When it ends
+Listen to them like any Laravel event. They are in `Tekkenking\Sheetload\Events`, and each has the `$upload`.
+
+| Event | When |
+| --- | --- |
+| `FileQueued` | A file was put in line, also by `retry()` |
+| `FileChecked` | The whole file was checked. See `rows_checked` and `rows_bad`. |
+| `BlockSaved` | A block of rows was saved. Also has `$read`, `$added` and `$repeated` for the block. |
+| `FileLoaded` | The file is done |
+| `FileFailed` | The file stopped. See `$upload->failure`. |
+
+### For every import
+
+```php
+namespace App\Listeners;
+
+use App\Models\User;
+use App\Notifications\ImportFailed;
+use Tekkenking\Sheetload\Events\FileFailed;
+
+class TellTheSender
+{
+    public function handle(FileFailed $event): void
+    {
+        User::find($event->upload->options['user_id'])->notify(new ImportFailed($event->upload));
+    }
+}
+```
+
+Laravel finds listeners in `app/Listeners` by itself. They can be queued with `ShouldQueue`.
+
+### Show progress
+
+```php
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Event;
+use Tekkenking\Sheetload\Events\BlockSaved;
+
+Event::listen(function (BlockSaved $event) {
+    Cache::put('import-'.$event->upload->id, $event->upload->rows_read.' rows loaded');
+});
+```
+
+### For one import
+
+Two methods of the import do the same without a listener:
 
 ```php
 public function done(): void
 {
-    User::find($this->upload->options['user_id'])->notify(new ImportDone($this->upload));
+    Cache::forget('balances');
 }
 
 public function failed(): void
@@ -523,7 +598,12 @@ public function failed(): void
 }
 ```
 
-### Saving in your own way
+A listener or a method that fails goes to your log. It never stops the file or loads a row twice. For totals, trust the
+counts on the upload: if the server dies at the wrong moment, an event can be missed or sent again.
+
+---
+
+## Saving in Your Own Way
 
 `save()` gets a block of rows, each under its row number. It runs in a transaction with the progress.
 
@@ -579,7 +659,7 @@ When the same file is sent again, it goes on as the same upload, where it was.
 | --- | --- | --- | --- |
 | Extra library | No | No | `phpoffice/phpspreadsheet` |
 | Read | Row by row | Row by row | 5,000 rows at a time |
-| Largest tried | 200,000 rows, 54 MB | 1,500,000 rows, 24 MB (reading only) | 65,535 rows, 158 MB |
+| Largest tried | 200,000 rows, 86 MB | 1,500,000 rows, 24 MB (reading only) | 65,535 rows, 158 MB |
 | Numbers | Numbers | Text | Numbers |
 | Codes like `00123` | Kept, if the cell is text | Kept | Kept, if the cell is text |
 | Formula never worked out | Makes the row bad | | Read as `0`: the format cannot say it has no result |
@@ -611,7 +691,7 @@ Only `model()` and `map()` are required.
 | `csvSeparator()` | `null` | [Set the separator](#csv) |
 | `csvEncoding()` | `'Windows-1252'` | [Set the encoding](#csv) |
 | `save($rows)` | bulk save | [Save in your own way](#saving-in-your-own-way) |
-| `done()`, `failed()` | | [Notify someone](#when-it-ends) |
+| `done()`, `failed()` | | [Do something when it ends](#for-one-import) |
 
 ---
 

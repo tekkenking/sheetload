@@ -11,6 +11,10 @@ use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use LogicException;
 use ReflectionMethod;
+use Tekkenking\Sheetload\Events\BlockSaved;
+use Tekkenking\Sheetload\Events\FileChecked;
+use Tekkenking\Sheetload\Events\FileFailed;
+use Tekkenking\Sheetload\Events\FileLoaded;
 use Throwable;
 
 /** Loads one uploaded file, block by block, from where it was left. */
@@ -67,7 +71,8 @@ class Loader
         if (config('sheetload.delete_when_done')) {
             Storage::disk($upload->disk)->delete($upload->path);
         }
-        $import->done();
+        Tell::event(new FileLoaded($upload));
+        Tell::safely(fn () => $import->done());
     }
 
     /** Goes through the whole file and saves none of it: counts the rows, lists the bad ones, and says whether to go on. */
@@ -98,6 +103,7 @@ class Loader
         $check->finish();
 
         $this->keepList($upload, $list);
+        Tell::event(new FileChecked($upload));
         if ($list->rows > 0) {
             $this->refuseIfTooBad($import, $list);
         }
@@ -371,7 +377,7 @@ class Loader
     {
         $upload = $import->upload;
 
-        $upload->getConnection()->transaction(function () use ($import, $upload, $block, $sheet, $last, $read) {
+        $saved = $upload->getConnection()->transaction(function () use ($import, $upload, $block, $sheet, $last, $read) {
             // should the lock ever be lost with its connection, a second run is found out here, before it saves
             $now = $upload->newQuery()->whereKey($upload->getKey())->lockForUpdate()->first();
             if (! $now || $now->status !== SheetUpload::LOADING || [$now->sheet, $now->row] !== [$upload->sheet, $upload->row]) {
@@ -386,9 +392,12 @@ class Loader
                 'rows_added' => $now->rows_added + $saved['added'],
                 'rows_repeated' => $now->rows_repeated + $saved['repeated'],
             ]);
+
+            return $saved;
         });
 
         $upload->refresh();
+        Tell::event(new BlockSaved($upload, $read, $saved['added'], $saved['repeated']));
     }
 
     /** @return array{array<int, string>, array<int, int>} column => heading, and the columns that repeat a heading => the first with it */
@@ -511,7 +520,8 @@ class Loader
     private function fail(SheetUpload $upload, ?SheetImport $import, ?int $row, string $why): void
     {
         $upload->refresh()->fill(['status' => SheetUpload::FAILED, 'failed_row' => $row, 'failure' => Str::limit($why, 1000)])->save();
-        $import?->failed();
+        Tell::event(new FileFailed($upload));
+        Tell::safely(fn () => $import?->failed());
     }
 
     /** Something wrong in the file is for the person who sent it; anything else belongs in the log. */
