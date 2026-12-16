@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Exports: `Sheetload::export(ExportPayments::class, 'Payments.xlsx')` writes an `.xlsx` or `.csv` file of any size in the
+  background. Extend `SheetExport` to say what it holds, and follow it and download it through `SheetDownload`.
+  `numbers()` names the columns whose texts Excel must be able to add up, and cleans amounts such as `₦1,500.00`.
+- The command `sheetload:export`, scheduled every minute. It does not wait for imports, nor they for it.
+- The events `ExportQueued`, `ExportReady` and `ExportFailed`, and the setting `keep_exports` (7 days).
+
+- `Number::parse()`, to compute in `map()` with amounts such as `1,500`.
+
+### Changed
+
+- Imports clean amounts such as `1,500`, `₦1,500.00` and `(1,500)` where the table's column is a number or a rule says
+  `numeric`, `integer` or `decimal`. They used to be refused, and still are with `strictNumbers()`. `1,50` or `1.500,00` could mean two things and still are.
+
+Run `php artisan migrate`: there is a new table, `sheet_downloads`.
+
 ## [0.3.0] - 2026-12-16
 
 Checks a file before it is loaded, and closes ways in which a value could be lost or misread without a word. **Files

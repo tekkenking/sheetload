@@ -114,6 +114,15 @@ abstract class SheetImport
     }
 
     /**
+     * Whether "1,500" is a problem where a number belongs. Otherwise it is cleaned and saved as 1500, and so are
+     * "₦1,500.00" and "(1,500)".
+     */
+    public function strictNumbers(): bool
+    {
+        return false;
+    }
+
+    /**
      * Whether two columns with the same heading are taken, the second as "amount_2", the third as "amount_3". Unless this
      * says true, a sheet with values in both is refused: an import that only reads "amount" would lose the second.
      */

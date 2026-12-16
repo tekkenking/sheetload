@@ -1,5 +1,7 @@
 # Sheetload and Laravel Excel on one file
 
+## Import
+
 One `.xlsx` file with five columns goes into one table, with the same validation rules and the same unique key. Laravel
 Excel is set up as its documentation advises for large files: chunks, batch inserts of 1,000 rows, and upserts. Both
 leave the same rows in the table, with the same total.
@@ -26,6 +28,22 @@ one row at a time, plus the block it is about to save.
 **What it does not show.** Laravel Excel can spread the chunks over several queue workers, which shortens the time but not
 the memory each one needs. It also does much that Sheetload does not, such as exports.
 
+## Export
+
+The same five columns from one table to an `.xlsx` file, with dates as real dates. Laravel Excel uses `FromQuery`.
+
+| Rows | | Memory | Time |
+| --- | --- | --- | --- |
+| 50,000 | Sheetload | 68 MB | 3 s |
+| 50,000 | Laravel Excel | 259 MB | 10 s |
+| 200,000 | Sheetload | 76 MB | 12 s |
+| 200,000 | Laravel Excel | 800 MB | 44 s |
+
+On MySQL, Sheetload wrote 1,100,000 rows in 71 seconds with 84 MB, on two sheets. Microsoft Excel opened the file.
+
+**Why the difference.** Laravel Excel builds the workbook in memory, where it can still be styled, and saves it at the end.
+Sheetload writes each row to the disk and forgets it, so it cannot style or change what it has written.
+
 ## Do it yourself
 
 In an empty folder, with [benchmark.php](benchmark.php) in it:
@@ -38,4 +56,6 @@ composer require tekkenking/sheetload maatwebsite/excel orchestra/testbench
 php benchmark.php make 50000
 /usr/bin/time -l php benchmark.php sheetload 50000        # on Linux: /usr/bin/time -v
 /usr/bin/time -l php benchmark.php excel 50000 10000
+/usr/bin/time -l php benchmark.php export-sheetload 200000
+/usr/bin/time -l php benchmark.php export-excel 200000
 ```

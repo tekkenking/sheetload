@@ -1,7 +1,7 @@
 {
     "name": "tekkenking/sheetload",
-    "description": "Loads large Excel and CSV uploads into Laravel in the background: low memory, bulk saving, no duplicates, and it continues after a crash",
-    "keywords": ["laravel", "excel", "xlsx", "xls", "csv", "import", "upload", "bulk", "streaming"],
+    "description": "Large Excel and CSV imports and exports for Laravel, in the background: low memory, checked before saving, no duplicates, and safe after a crash",
+    "keywords": ["laravel", "excel", "xlsx", "xls", "csv", "import", "export", "upload", "bulk", "streaming"],
     "type": "library",
     "license": "MIT",
     "authors": [

@@ -19,6 +19,7 @@ class ImportCustomers extends SheetImport
     public static array $required = [];
     public static bool $repeatedHeadings = false;
     public static bool $conflicts = false;
+    public static bool $strict = false;
     public static array $rules = ['name' => 'required'];
     /** @var callable|null */
     public static $check = null;
@@ -58,6 +59,11 @@ class ImportCustomers extends SheetImport
     public function allowsRepeatedHeadings(): bool
     {
         return self::$repeatedHeadings;
+    }
+
+    public function strictNumbers(): bool
+    {
+        return self::$strict;
     }
 
     public function refusesConflictingRows(): bool

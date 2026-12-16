@@ -11,6 +11,7 @@ use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use LogicException;
 use ReflectionMethod;
+use Stringable;
 use Tekkenking\Sheetload\Events\BlockSaved;
 use Tekkenking\Sheetload\Events\FileChecked;
 use Tekkenking\Sheetload\Events\FileFailed;
@@ -202,6 +203,7 @@ class Loader
         $headings = $titles = $repeats = [];
         $block = $bad = [];
         $filled = false;
+        $numbers = null;
         $keys = $check && $import->uniqueBy() !== [] && $this->savesAsUsual($import) ? new BulkSave($import) : null;
         $read = 0;
         $last = 0;
@@ -225,7 +227,7 @@ class Loader
             }
             foreach ($repeats as $column => $first) {
                 if (! $this->blank([$cells[$column] ?? null])) {
-                    throw new RowFailed($number, 'Columns '.$this->letters($first).' and '.$this->letters($column).' have the same heading, "'
+                    throw new RowFailed($number, 'Columns '.Column::letters($first).' and '.Column::letters($column).' have the same heading, "'
                         .Str::limit(Str::trim((string) $titles[$first]), 50).'". Give one of them another name, or clear the column that is not needed.');
                 }
             }
@@ -244,10 +246,12 @@ class Loader
                     $values = $this->map($import, $row, $number);
                 }
                 if ($values !== null) {
+                    $rules = $this->rules($import, $number);
+                    $values = $this->cleanNumbers($values, $numbers ??= $this->numbers($import, $rules), $import->strictNumbers(), $number);
                     if ($saved) {
                         $check->compare($values, $sheet, $number, saved: true);
                     }
-                    $this->validate($import, $values, $number);
+                    $this->validate($values, $rules, $number);
                     $keys?->checkKey($values, $number);
                 }
             } catch (RowFailed $e) {
@@ -349,10 +353,58 @@ class Loader
         }
     }
 
-    private function validate(SheetImport $import, array $values, int $number): void
+    private function rules(SheetImport $import, int $number): array
     {
         try {
-            if (($rules = $import->rules()) !== []) {
+            return $import->rules();
+        } catch (Throwable $e) {
+            throw $this->rowFailed($number, $e);
+        }
+    }
+
+    /** @return list<string> the columns that hold numbers, as the table or a rule says */
+    private function numbers(SheetImport $import, array $rules): array
+    {
+        $model = new ($import->model());
+        $columns = [];
+
+        foreach ($model->getConnection()->getSchemaBuilder()->getColumns($model->getTable()) as $column) {
+            if (preg_match('/^((tiny|small|medium|big)?int(eger)?[248]?|decimal|numeric|float[48]?|double( precision)?|real)$/i', $column['type_name'])) {
+                $columns[] = $column['name'];
+            }
+        }
+        foreach ($rules as $column => $rule) {
+            foreach (is_array($rule) ? $rule : [$rule] as $one) {
+                if ((is_string($one) || $one instanceof Stringable) && preg_match('/(^|\|)(numeric|integer|decimal)(:|\||$)/', (string) $one)) {
+                    $columns[] = $column;
+                }
+            }
+        }
+
+        return array_values(array_unique($columns));
+    }
+
+    /** "1,500" where a number belongs can only be 1500. What is not that clear stays as it is, for the rules to refuse. */
+    private function cleanNumbers(array $values, array $numbers, bool $strict, int $number): array
+    {
+        foreach ($numbers as $column) {
+            if (is_string($values[$column] ?? null) && ! is_numeric($values[$column]) && trim($values[$column]) !== '') {
+                if ($strict) {
+                    $why = '"'.Str::limit($values[$column], 50).'" is not a plain number.';
+
+                    throw new RowFailed($number, $why, null, [['column' => $column, 'value' => $values[$column], 'problem' => $why]]);
+                }
+                $values[$column] = Number::clean($values[$column]) ?? $values[$column];
+            }
+        }
+
+        return $values;
+    }
+
+    private function validate(array $values, array $rules, int $number): void
+    {
+        try {
+            if ($rules !== []) {
                 Validator::make($values, $rules)->validate();
             }
         } catch (Throwable $e) {
@@ -438,11 +490,11 @@ class Loader
 
             $title = $titles[$column] ?? null;
 
-            $why = 'Column '.$this->letters($column).' holds a value but '.($this->blank([$title])
+            $why = 'Column '.Column::letters($column).' holds a value but '.($this->blank([$title])
                 ? 'has no heading.'
                 : 'its heading "'.Str::limit((string) $title, 50).'" cannot be used. Give it a name in plain letters or numbers.');
 
-            throw new RowFailed($number, $why, null, [['column' => $this->letters($column), 'value' => $value, 'problem' => $why]]);
+            throw new RowFailed($number, $why, null, [['column' => Column::letters($column), 'value' => $value, 'problem' => $why]]);
         }
     }
 
@@ -450,23 +502,13 @@ class Loader
     {
         $problems = [];
         foreach (array_keys($cells, MissingResult::Formula, true) as $column) {
-            $problems[] = ['column' => $this->letters($column), 'value' => null, 'problem' => 'Cell '.$this->letters($column).$number
+            $problems[] = ['column' => Column::letters($column), 'value' => null, 'problem' => 'Cell '.Column::letters($column).$number
                 .' holds a formula without a saved result. Open the file in Excel, save it and send it again.'];
         }
 
         if ($problems !== []) {
             throw new RowFailed($number, $problems[0]['problem'], null, $problems);
         }
-    }
-
-    /** Column 28 is "AB". */
-    private function letters(int $column): string
-    {
-        for ($letters = ''; $column > 0; $column = intdiv($column - 1, 26)) {
-            $letters = chr(65 + ($column - 1) % 26).$letters;
-        }
-
-        return $letters;
     }
 
     private function blank(array $cells): bool
