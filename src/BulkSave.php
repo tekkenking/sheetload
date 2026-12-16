@@ -98,15 +98,15 @@ class BulkSave
         return $model->getAttributes() + $now;
     }
 
-    /** Whether the row says which record it is, as save() will ask. */
-    public function checkKey(array $values, int $number): void
+    /** Which record the row is about, as save() will ask. */
+    public function checkKey(array $values, int $number): string
     {
         try {
-            $this->key($this->record($values, []), $this->import->uniqueBy(), $number);
+            return $this->key($this->record($values, []), $this->import->uniqueBy(), $number);
         } catch (RowFailed $e) {
             throw $e;
         } catch (Throwable $e) {
-            throw new RowFailed($number, $e->getMessage(), $e);
+            throw new RowFailed($number, Reason::of($e), $e);
         }
     }
 
