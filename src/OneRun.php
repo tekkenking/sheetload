@@ -13,7 +13,8 @@ class OneRun
     /** @var resource|null */
     private $file = null;
 
-    public function __construct(private readonly Connection $connection)
+    /** @param  string  $work  different work has a lock of its own */
+    public function __construct(private readonly Connection $connection, private readonly string $work = '')
     {
     }
 
@@ -61,6 +62,6 @@ class OneRun
 
     private function name(): string
     {
-        return 'sheetload-'.md5($this->connection->getDatabaseName().'|'.$this->connection->getTablePrefix());
+        return 'sheetload-'.($this->work === '' ? '' : $this->work.'-').md5($this->connection->getDatabaseName().'|'.$this->connection->getTablePrefix());
     }
 }

@@ -9,7 +9,7 @@ class CleanCommand extends Command
 {
     protected $signature = 'sheetload:clean';
 
-    protected $description = 'Delete old lists of problems and the files of old failed uploads, as set in sheetload.keep_problems and sheetload.keep_failed';
+    protected $description = 'Delete old exports, old lists of problems and the files of old failed uploads, as set in the keep_ settings of sheetload';
 
     public function handle(): int
     {
@@ -25,6 +25,12 @@ class CleanCommand extends Command
             $old = SheetUpload::whereNotNull('problems')->whereIn('status', [SheetUpload::DONE, SheetUpload::FAILED])->where('updated_at', '<', now()->subDays($days));
             foreach ($old->lazyById() as $upload) {
                 $upload->deleteProblems();
+            }
+        }
+
+        if ($days = (int) config('sheetload.keep_exports')) {
+            foreach (SheetDownload::whereNotNull('path')->where('finished_at', '<', now()->subDays($days))->lazyById() as $download) {
+                $download->deleteFile();
             }
         }
 

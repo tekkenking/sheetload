@@ -5,15 +5,21 @@ All notable changes to `tekkenking/sheetload` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
-
 ## [0.3.0] - 2026-12-16
 
-Checks a file before it is loaded, and closes ways in which a value could be lost or misread without a word. **Files
-that used to load may now stop.** Run `php artisan migrate` after upgrading: `sheet_uploads` gets four columns.
+Checks a file before it is loaded, writes exports, and closes ways in which a value could be lost or misread without a
+word. **Files that used to load may now stop.** Run `php artisan migrate` after upgrading: `sheet_uploads` gets four
+columns, and there is a new table, `sheet_downloads`.
 
 ### Added
 
+- Exports: `Sheetload::export(ExportPayments::class, 'Payments.xlsx')` writes an `.xlsx` or `.csv` file of any size in the
+  background. Extend `SheetExport` to say what it holds, and follow it and download it through `SheetDownload`.
+  `numbers()` names the columns whose texts Excel must be able to add up, and cleans amounts such as `₦1,500.00`.
+- The command `sheetload:export`, scheduled every minute. It does not wait for imports, nor they for it.
+- The events `ExportQueued`, `ExportReady` and `ExportFailed`, and the setting `keep_exports` (7 days).
+- `Number::parse()`, to compute in `map()` with amounts such as `1,500`.
+- `strictNumbers()`, in imports and exports: refuse such amounts instead of cleaning them.
 - `onBadRow()`: check the whole file before anything is saved, then load it only if every row is good (`OnBadRow::Refuse`),
   or leave out the bad rows (`OnBadRow::Skip`), up to `badRowLimit()` percent. The default, `OnBadRow::Stop`, stops at the
   first bad row as before.
@@ -32,6 +38,9 @@ that used to load may now stop.** Run `php artisan migrate` after upgrading: `sh
 
 ### Changed
 
+- Imports clean amounts such as `1,500`, `₦1,500.00` and `(1,500)` where the table's column is a number or a rule says
+  `numeric`, `integer` or `decimal`. They used to be refused, and still are with `strictNumbers()`. `1,50` and
+  `1.500,00` could mean two things, so they are not cleaned.
 - A formula without a saved result in an `.xlsx` file makes its row bad: "Cell C3 holds a formula without a saved
   result." It was read as an empty cell. Files written by programs often hold such formulas.
 - A sheet with values in two columns of the same heading is refused, and both columns are named. The second one was

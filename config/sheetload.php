@@ -20,7 +20,10 @@ return [
     'keep_problems' => 30,
     'problems_listed' => 50000,
 
-    // Adds "php artisan sheetload:run" to the schedule, every minute, and "sheetload:clean", every day. The server's cron must run schedule:run.
+    // Days until the file of an export is deleted. Null keeps it.
+    'keep_exports' => 7,
+
+    // Adds "php artisan sheetload:run" and "sheetload:export" to the schedule, every minute, and "sheetload:clean", every day. The server's cron must run schedule:run.
     'schedule' => true,
 
     // Rows saved together, in one transaction.

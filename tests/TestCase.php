@@ -74,6 +74,7 @@ abstract class TestCase extends Testbench
         ImportCustomers::$required = [];
         ImportCustomers::$repeatedHeadings = false;
         ImportCustomers::$conflicts = false;
+        ImportCustomers::$strict = false;
         Customer::$onCode = null;
         ImportCustomers::$rules = ['name' => 'required'];
         ImportCustomers::$check = null;
@@ -82,6 +83,7 @@ abstract class TestCase extends Testbench
     protected function tearDown(): void
     {
         array_map(fn (string $file) => @unlink($file), $this->files);
+        array_map(fn ($connection) => $connection->disconnect(), DB::getConnections());      // PostgreSQL takes 100 at most
         parent::tearDown();
     }
 

@@ -6,6 +6,7 @@ use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Tekkenking\Sheetload\Events\ExportQueued;
 use Tekkenking\Sheetload\Events\FileQueued;
 
 class Sheetload
@@ -63,6 +64,33 @@ class Sheetload
         Tell::event(new FileQueued($upload));
 
         return $upload;
+    }
+
+    /**
+     * Puts an export in line and returns at once; the scheduled command writes the file.
+     *
+     * @param  class-string<SheetExport>  $export
+     * @param  string  $name  what the person gets, e.g. "Payments.xlsx" or "Payments.csv": the ending decides the kind
+     * @param  array<string, mixed>  $options  kept on the download for the export to read, e.g. ['user_id' => 5]
+     */
+    public static function export(string $export, string $name, array $options = []): SheetDownload
+    {
+        if (! is_subclass_of($export, SheetExport::class)) {
+            throw new SheetloadException($export.' must extend '.SheetExport::class.'.');
+        }
+
+        $type = strtolower(pathinfo($name, PATHINFO_EXTENSION));
+        if (! in_array($type, ['xlsx', 'csv'], true)) {
+            throw new SheetloadException('An export is an .xlsx or a .csv file: "'.$name.'" ends in neither.');
+        }
+
+        $download = SheetDownload::create([
+            'export' => $export, 'name' => Str::limit(pathinfo($name, PATHINFO_FILENAME), 240, '').'.'.$type, 'disk' => config('sheetload.disk'),
+            'options' => $options ?: null, 'status' => SheetDownload::WAITING,
+        ])->refresh();
+        Tell::event(new ExportQueued($download));
+
+        return $download;
     }
 
     /** The same file again. It is only wanted when loading it failed and it is no longer kept: then it goes on where it was. */
